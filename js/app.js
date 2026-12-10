@@ -217,6 +217,10 @@ let sheetDismiss = null;
 function openSheet(html, wire, onDismiss) {
   const sheet = $('#sheet');
   const old = $('#sheet-body');
+  // Replacing the node under a focused input (the picker's search box, when it
+  // hands over to a form) strands iOS with a keyboard bound to nothing: later
+  // fields then refuse to take focus until the app is closed. Let go first.
+  blurActive();
   // Sheets delegate their clicks from #sheet-body, and closing only emptied it,
   // so every sheet used to leave its listener behind on a node the next sheet
   // reused. Two menus opened in a row then both acted on one tap — with stale
@@ -230,6 +234,7 @@ function openSheet(html, wire, onDismiss) {
   if (wire) wire(body);
 }
 function closeSheet() {
+  blurActive();
   // Cleared before the call, not after: the callback is free to open a sheet of
   // its own, and would otherwise have its dismiss handler wiped by this one.
   const fn = sheetDismiss;
@@ -239,6 +244,37 @@ function closeSheet() {
   resetPanel();
   if (fn) fn();
 }
+function blurActive() {
+  const a = document.activeElement;
+  if (a && a !== document.body && typeof a.blur === 'function') a.blur();
+}
+
+/* With the keyboard up, the sheet is laid out against the *layout* viewport,
+   which the keyboard covers — so the field you are typing in sat behind it.
+   Pin the sheet to the visual viewport instead, and keep the focused field in
+   view inside the panel. */
+(function wireSheetViewport() {
+  const vv = window.visualViewport;
+  const sheet = $('#sheet');
+  if (!vv) return;
+  const fit = () => {
+    if (sheet.hidden) return;
+    sheet.style.top = `${vv.offsetTop}px`;
+    sheet.style.height = `${vv.height}px`;
+    sheet.style.bottom = 'auto';
+    const a = document.activeElement;
+    if (a && sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
+      a.scrollIntoView({ block: 'center' });
+    }
+  };
+  const reset = () => { sheet.style.top = ''; sheet.style.height = ''; sheet.style.bottom = ''; };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  sheet.addEventListener('focusin', () => setTimeout(fit, 120));
+  new MutationObserver(() => { if (sheet.hidden) { reset(); window.scrollTo(0, 0); } else fit(); })
+    .observe(sheet, { attributes: true, attributeFilter: ['hidden'] });
+})();
+
 /** Drop whatever the drag left inline, so the next sheet opens clean. */
 function resetPanel() {
   const p = $('.sheet-panel');
@@ -1047,14 +1083,60 @@ function pickExercise(onPick) {
   });
 }
 
+/* ------------------------------------------------- muscle-group dropdown */
+
+const NEW_GROUP = '__new__';
+
+/** Every group already in use, alphabetically — the dropdown's options. */
+function knownGroups() {
+  const uncat = t('exercise.uncategorised');
+  const set = new Set();
+  for (const e of state.exercises) {
+    const g = (e.muscleGroup || '').trim();
+    if (g && g !== uncat) set.add(g);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+/** A <select> of existing groups, plus "New group…", which reveals a text box. */
+function groupFieldHtml(id, current = '') {
+  const cur = (current || '').trim();
+  const uncat = t('exercise.uncategorised');
+  const groups = knownGroups();
+  if (cur && cur !== uncat && !groups.includes(cur)) groups.push(cur);
+  const isUncat = !cur || cur === uncat;
+  return `<div class="field"><label for="${id}">${esc(t('exercises.group'))}</label>
+      <select class="input" id="${id}">
+        <option value="" ${isUncat ? 'selected' : ''}>${esc(uncat)}</option>
+        ${groups.map((g) => `<option value="${esc(g)}" ${g === cur ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+        <option value="${NEW_GROUP}">${esc(t('exercises.newGroup'))}</option>
+      </select>
+      <input class="input" id="${id}-new" hidden style="margin-top:8px" autocapitalize="words" autocomplete="off"
+        placeholder="${esc(t('exercises.groupPlaceholder'))}"></div>`;
+}
+
+function wireGroupField(root, id) {
+  const sel = $(`#${id}`, root);
+  const txt = $(`#${id}-new`, root);
+  sel.addEventListener('change', () => {
+    txt.hidden = sel.value !== NEW_GROUP;
+    if (!txt.hidden) txt.focus();
+  });
+}
+
+function readGroupField(root, id) {
+  const sel = $(`#${id}`, root);
+  const v = sel.value === NEW_GROUP ? $(`#${id}-new`, root).value.trim() : sel.value;
+  return v || t('exercise.uncategorised');
+}
+
 /** Name, muscle group and loading — then saved, and handed to `onCreated`. */
 function createExerciseSheet(name, onCreated) {
   openSheet(`
     <h2>${esc(t('exercises.newTitle'))}</h2>
     <div class="field"><label for="n-name">${esc(t('exercises.name'))}</label>
       <input class="input" id="n-name" value="${esc(name)}" autocapitalize="words" autocomplete="off"></div>
-    <div class="field"><label for="n-group">${esc(t('exercises.group'))}</label>
-      <input class="input" id="n-group" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words" autocomplete="off"></div>
+    ${groupFieldHtml('n-group')}
     <div class="field"><label for="n-bw">${esc(t('exercises.loading'))}</label>
       <select class="input" id="n-bw">
         <option value="no" selected>${esc(t('exercises.weighted'))}</option>
@@ -1065,7 +1147,8 @@ function createExerciseSheet(name, onCreated) {
       <button class="btn btn-primary" data-x="create">${esc(t('exercises.create'))}</button>
     </div>`, (root) => {
     const nameEl = $('#n-name', root);
-    if (!name) nameEl.focus();
+    wireGroupField(root, 'n-group');
+    if (!name) setTimeout(() => nameEl.focus(), 60);
     root.addEventListener('click', async (e) => {
       if (!e.target.closest('[data-x="create"]')) return;
       const nm = nameEl.value.trim();
@@ -1073,7 +1156,7 @@ function createExerciseSheet(name, onCreated) {
       const ex = {
         id: uid('ex'),
         name: nm,
-        muscleGroup: $('#n-group', root).value.trim() || t('exercise.uncategorised'),
+        muscleGroup: readGroupField(root, 'n-group'),
         unit: unit(),
         isBodyweight: $('#n-bw', root).value === 'yes',
       };
@@ -1836,8 +1919,7 @@ function editExerciseSheet(id) {
     <h2>${esc(t('exercises.editTitle'))}</h2>
     <div class="field"><label for="e-name">${esc(t('exercises.name'))}</label>
       <input class="input" id="e-name" value="${esc(ex.name)}" autocapitalize="words"></div>
-    <div class="field"><label for="e-group">${esc(t('exercises.group'))}</label>
-      <input class="input" id="e-group" value="${esc(ex.muscleGroup || '')}" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words"></div>
+    ${groupFieldHtml('e-group', ex.muscleGroup)}
     <div class="field"><label for="e-bw">${esc(t('exercises.loading'))}</label>
       <select class="input" id="e-bw">
         <option value="no" ${ex.isBodyweight ? '' : 'selected'}>${esc(t('exercises.weighted'))}</option>
@@ -1849,12 +1931,13 @@ function editExerciseSheet(id) {
     </div>
     <button class="btn btn-danger btn-block btn-sm" style="margin-top:10px" data-x="del">${esc(t('exercises.delete'))}</button>`,
   (root) => {
+    wireGroupField(root, 'e-group');
     root.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       if (b.dataset.x === 'save') {
         ex.name = $('#e-name', root).value.trim() || ex.name;
-        ex.muscleGroup = $('#e-group', root).value.trim() || t('exercise.uncategorised');
+        ex.muscleGroup = readGroupField(root, 'e-group');
         ex.isBodyweight = $('#e-bw', root).value === 'yes';
         await db.saveExercise(ex);
         closeSheet();

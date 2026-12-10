@@ -273,6 +273,7 @@ const STRINGS = {
   'picker.createSub': ['Adds it to your exercise list', 'Fügt sie deiner Übungsliste hinzu'],
   'picker.new': ['New exercise…', 'Neue Übung…'],
   'picker.newSub': ['Name it and choose a muscle group', 'Benennen und Muskelgruppe wählen'],
+  'exercises.newGroup': ['New group…', 'Neue Kategorie…'],
   'exercises.newTitle': ['New exercise', 'Neue Übung'],
   'exercises.create': ['Create', 'Anlegen'],
   'picker.empty': ['Type a name to create your first exercise.',
