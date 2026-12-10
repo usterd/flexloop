@@ -1011,10 +1011,16 @@ function pickExercise(onPick) {
           ? esc(S.relativeDays(lastMap.get(e.id))) : esc(t('word.new'))}</span>
       </button>`).join('');
     const canCreate = needle && !hits.some((e) => e.name.toLowerCase() === needle);
-    return (canCreate ? `<button class="row" data-create="1">
+    const createRow = canCreate
+      ? `<button class="row" data-create="1">
         <span class="grow"><span class="t">${esc(t('picker.create', { name: q.trim() }))}</span>
         <span class="s">${esc(t('picker.createSub'))}</span></span>
-        <span class="r">+</span></button>` : '') + rows ||
+        <span class="r">+</span></button>`
+      : `<button class="row" data-create="1">
+        <span class="grow"><span class="t">${esc(t('picker.new'))}</span>
+        <span class="s">${esc(t('picker.newSub'))}</span></span>
+        <span class="r">+</span></button>`;
+    return createRow + rows ||
       `<div class="empty" style="padding:26px 10px"><p style="margin:0">${esc(t('picker.empty'))}</p></div>`;
   };
 
@@ -1033,19 +1039,49 @@ function pickExercise(onPick) {
         closeSheet();
         await handlePicked(pick.dataset.pick, onPick);
       } else if (create) {
-        const ex = {
-          id: uid('ex'),
-          name: q.value.trim(),
-          muscleGroup: t('exercise.uncategorised'),
-          unit: unit(),
-          isBodyweight: false,
-        };
-        await db.saveExercise(ex);
-        state.exercises.push(ex);
-        state.byId.set(ex.id, ex);
+        const name = q.value.trim();
         closeSheet();
-        await handlePicked(ex.id, onPick);
+        createExerciseSheet(name, (ex) => handlePicked(ex.id, onPick));
       }
+    });
+  });
+}
+
+/** Name, muscle group and loading — then saved, and handed to `onCreated`. */
+function createExerciseSheet(name, onCreated) {
+  openSheet(`
+    <h2>${esc(t('exercises.newTitle'))}</h2>
+    <div class="field"><label for="n-name">${esc(t('exercises.name'))}</label>
+      <input class="input" id="n-name" value="${esc(name)}" autocapitalize="words" autocomplete="off"></div>
+    <div class="field"><label for="n-group">${esc(t('exercises.group'))}</label>
+      <input class="input" id="n-group" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words" autocomplete="off"></div>
+    <div class="field"><label for="n-bw">${esc(t('exercises.loading'))}</label>
+      <select class="input" id="n-bw">
+        <option value="no" selected>${esc(t('exercises.weighted'))}</option>
+        <option value="yes">${esc(t('exercises.bodyweightOption'))}</option>
+      </select></div>
+    <div class="btn-row" style="margin-top:16px">
+      <button class="btn" data-close>${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-x="create">${esc(t('exercises.create'))}</button>
+    </div>`, (root) => {
+    const nameEl = $('#n-name', root);
+    if (!name) nameEl.focus();
+    root.addEventListener('click', async (e) => {
+      if (!e.target.closest('[data-x="create"]')) return;
+      const nm = nameEl.value.trim();
+      if (!nm) { nameEl.focus(); return; }
+      const ex = {
+        id: uid('ex'),
+        name: nm,
+        muscleGroup: $('#n-group', root).value.trim() || t('exercise.uncategorised'),
+        unit: unit(),
+        isBodyweight: $('#n-bw', root).value === 'yes',
+      };
+      await db.saveExercise(ex);
+      state.exercises.push(ex);
+      state.byId.set(ex.id, ex);
+      closeSheet();
+      await onCreated(ex);
     });
   });
 }
@@ -2277,9 +2313,20 @@ document.addEventListener('click', async (e) => {
       await startSession();
       break;
 
-    case 'pick-exercise':
-      pickExercise();
+    case 'pick-exercise': {
+      // On a past session (#/session/<id>) there is no active session, so the
+      // default handler had nothing to add to and silently did nothing.
+      const target = c.session;
+      if (target && location.hash.startsWith('#/session/')) {
+        pickExercise(async (exerciseId) => {
+          await addExerciseToSession(target, exerciseId);
+          render();
+        });
+      } else {
+        pickExercise();
+      }
       break;
+    }
 
     case 'add-set':
     case 'add-warmup': {

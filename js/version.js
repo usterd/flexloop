@@ -22,10 +22,27 @@
    phone.
    ========================================================================= */
 
-self.APP_VERSION = 'flexloop-v27';
+self.APP_VERSION = 'flexloop-v28';
 
 /* Newest first. `v` is the cache name that shipped the entries under it. */
 self.APP_CHANGELOG = [
+  {
+    v: 'flexloop-v28',
+    items: [
+      {
+        en: ['New exercises, right where you pick them',
+          'The exercise picker now opens a proper form — name, muscle group, loading — so a routine can get an exercise that does not exist yet.'],
+        de: ['Neue Übungen, direkt bei der Auswahl',
+          'Die Übungsauswahl öffnet jetzt ein richtiges Formular — Name, Muskelgruppe, Belastung —, damit eine Routine auch eine Übung bekommt, die es noch nicht gibt.'],
+      },
+      {
+        en: ['Add exercise works in past sessions',
+          'In a session from the History, “Add exercise” did nothing. It now adds the exercise to that session.'],
+        de: ['„Übung hinzufügen“ geht in alten Einheiten',
+          'In einer Einheit aus dem Verlauf tat „Übung hinzufügen“ nichts. Jetzt landet die Übung in genau dieser Einheit.'],
+      },
+    ],
+  },
   {
     v: 'flexloop-v27',
     items: [
