@@ -2675,7 +2675,7 @@ document.addEventListener('click', async (e) => {
       break;
 
     case 'reload-app':
-      location.reload();
+      await reloadApp();
       break;
 
     case 'check-update': {
@@ -3084,6 +3084,40 @@ function hintHtml() {
    SERVICE WORKER
    ========================================================================== */
 
+/* True while "Reload app" is fetching a new worker, so the "Update ready" toast
+   stays quiet — the reload that follows is the update. */
+let reloadingApp = false;
+
+/**
+ * A bare location.reload() is answered by the *old* worker, from its own cache,
+ * so it can never show a newer build. Ask for a new worker first, wait for it
+ * to take over (sw.js skips waiting on install), and only then reload. Offline,
+ * or on any failure, it falls back to the plain reload.
+ */
+async function reloadApp() {
+  if (!('serviceWorker' in navigator) || navigator.onLine === false) { location.reload(); return; }
+  reloadingApp = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      toast(t('sw.checking'));
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      if (w && w.state !== 'activated') {
+        await new Promise((resolve) => {
+          const done = () => { if (w.state === 'activated' || w.state === 'redundant') resolve(); };
+          w.addEventListener('statechange', done);
+          setTimeout(resolve, 8000);   // never strand the button
+          done();
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('update check before reload failed', err);
+  }
+  location.reload();
+}
+
 async function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   try {
@@ -3091,7 +3125,7 @@ async function registerSW() {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
+      if (refreshing || reloadingApp) return;
       refreshing = true;
       // Never reload on our own — the user might be mid-set.
       toast(t('sw.updateReady'), t('action.reload'), () => location.reload(), 0);
@@ -3100,7 +3134,7 @@ async function registerSW() {
       const w = reg.installing;
       if (!w) return;
       w.addEventListener('statechange', () => {
-        if (w.state === 'installed' && navigator.serviceWorker.controller) {
+        if (w.state === 'installed' && navigator.serviceWorker.controller && !reloadingApp) {
           toast(t('sw.updateReady'), t('action.reload'), () => location.reload(), 0);
         }
       });
