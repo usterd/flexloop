@@ -268,6 +268,7 @@ const STRINGS = {
 
   /* ------------------------------------------------------- the pickers */
   'picker.title': ['Add exercise', 'Übung hinzufügen'],
+  'exercises.newGroup': ['New group…', 'Neue Kategorie…'],
   'picker.search': ['Search exercises', 'Übungen suchen'],
   'picker.new': ['New exercise', 'Neue Übung'],
   'exercises.new': ['+ New exercise', '+ Neue Übung'],
