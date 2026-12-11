@@ -1010,39 +1010,31 @@ function pickExercise(onPick) {
         <span class="r">${lastMap.get(e.id)
           ? esc(S.relativeDays(lastMap.get(e.id))) : esc(t('word.new'))}</span>
       </button>`).join('');
-    const canCreate = needle && !hits.some((e) => e.name.toLowerCase() === needle);
-    const createRow = canCreate
-      ? `<button class="row" data-create="1">
-        <span class="grow"><span class="t">${esc(t('picker.create', { name: q.trim() }))}</span>
-        <span class="s">${esc(t('picker.createSub'))}</span></span>
-        <span class="r">+</span></button>`
-      : `<button class="row" data-create="1">
-        <span class="grow"><span class="t">${esc(t('picker.new'))}</span>
-        <span class="s">${esc(t('picker.newSub'))}</span></span>
-        <span class="r">+</span></button>`;
-    return createRow + rows ||
+    return rows ||
       `<div class="empty" style="padding:26px 10px"><p style="margin:0">${esc(t('picker.empty'))}</p></div>`;
   };
 
   openSheet(`
     <h2>${esc(t('picker.title'))}</h2>
-    <div class="field"><input class="input" id="exq" type="search" placeholder="${esc(t('picker.search'))}"
-      autocapitalize="words" autocomplete="off" enterkeyhint="done"></div>
+    <div class="field" style="display:flex;gap:8px">
+      <input class="input" id="exq" type="search" placeholder="${esc(t('picker.search'))}"
+        autocapitalize="words" autocomplete="off" enterkeyhint="done" style="flex:1;min-width:0">
+      <button class="btn btn-primary" id="exnew" type="button" aria-label="${esc(t('picker.new'))}"
+        style="flex:none;width:48px;padding:0;font-size:22px">+</button></div>
     <div class="rows" id="exlist">${rowsFor('')}</div>`, (root) => {
     const q = $('#exq', root);
     const listEl = $('#exlist', root);
     q.addEventListener('input', () => { listEl.innerHTML = rowsFor(q.value); });
     listEl.addEventListener('click', async (e) => {
       const pick = e.target.closest('[data-pick]');
-      const create = e.target.closest('[data-create]');
-      if (pick) {
-        closeSheet();
-        await handlePicked(pick.dataset.pick, onPick);
-      } else if (create) {
-        const name = q.value.trim();
-        closeSheet();
-        createExerciseSheet(name, (ex) => handlePicked(ex.id, onPick));
-      }
+      if (!pick) return;
+      closeSheet();
+      await handlePicked(pick.dataset.pick, onPick);
+    });
+    $('#exnew', root).addEventListener('click', () => {
+      const name = q.value.trim();
+      closeSheet();
+      createExerciseSheet(name, (ex) => handlePicked(ex.id, onPick));
     });
   });
 }
@@ -1820,6 +1812,7 @@ function viewExercises() {
     <h2 class="h-big">${esc(t('exercises.count', { n: state.exercises.length }))}</h2>
     <p class="sub">${esc(t('exercises.sub'))}</p>
     <div style="height:14px"></div>
+    <button class="btn btn-block" data-act="new-exercise" style="margin-bottom:14px">${esc(t('exercises.new'))}</button>
     <div class="rows">${state.exercises.map((e) => `
       <button class="row" data-act="edit-exercise" data-id="${esc(e.id)}">
         <span class="grow"><span class="t">${esc(e.name)}</span>
@@ -2311,6 +2304,14 @@ document.addEventListener('click', async (e) => {
   switch (act) {
     case 'start':
       await startSession();
+      break;
+
+    case 'new-exercise':
+      createExerciseSheet('', async () => {
+        await reload();
+        render();
+        toast(t('exercises.created'));
+      });
       break;
 
     case 'pick-exercise': {

@@ -268,15 +268,14 @@ const STRINGS = {
 
   /* ------------------------------------------------------- the pickers */
   'picker.title': ['Add exercise', 'Übung hinzufügen'],
-  'picker.search': ['Search or type a new name', 'Suchen oder neuen Namen eingeben'],
-  'picker.create': ['Create “{name}”', '„{name}“ anlegen'],
-  'picker.createSub': ['Adds it to your exercise list', 'Fügt sie deiner Übungsliste hinzu'],
-  'picker.new': ['New exercise…', 'Neue Übung…'],
-  'picker.newSub': ['Name it and choose a muscle group', 'Benennen und Muskelgruppe wählen'],
+  'picker.search': ['Search exercises', 'Übungen suchen'],
+  'picker.new': ['New exercise', 'Neue Übung'],
+  'exercises.new': ['+ New exercise', '+ Neue Übung'],
+  'exercises.created': ['Exercise created', 'Übung angelegt'],
   'exercises.newTitle': ['New exercise', 'Neue Übung'],
   'exercises.create': ['Create', 'Anlegen'],
-  'picker.empty': ['Type a name to create your first exercise.',
-    'Gib einen Namen ein, um deine erste Übung anzulegen.'],
+  'picker.empty': ['Tap + to create an exercise.',
+    'Tippe auf +, um eine Übung anzulegen.'],
   'exercise.uncategorised': ['Uncategorised', 'Ohne Kategorie'],
   'exercise.removed': ['Removed exercise', 'Gelöschte Übung'],
 
