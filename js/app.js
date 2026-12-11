@@ -3122,7 +3122,12 @@ async function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   try {
     // Relative path + relative scope: the app lives under /<repo>/ on Pages.
-    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    // updateViaCache:'none' makes the update check bypass the HTTP cache for
+    // sw.js *and* the version.js it imports. By default only the main script
+    // does, and version.js is the only file that changes between releases, so
+    // Pages' 10-minute max-age (and iOS) left "Check for update" answering
+    // "up to date" against a stale copy.
+    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshing || reloadingApp) return;
