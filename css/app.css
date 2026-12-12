@@ -550,6 +550,9 @@ body.has-rest .view { padding-bottom: 96px; }
   position: relative;
 }
 .set:last-child { border-bottom: 0; }
+/* The stopwatch of a timed set, in the column a weight would use. */
+.set .watch { min-height: 40px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.set .watch.is-running { background: var(--signal); border-color: var(--signal); color: var(--ink); }
 .set.is-warmup { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--stripe) 6px 12px); }
 .set.is-done .num { color: var(--signal); }
 /* The set that just carried the exercise past its target. Not persisted — it

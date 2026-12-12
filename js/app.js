@@ -474,6 +474,21 @@ async function persist(session) {
   await db.saveSession(session);
 }
 
+/** Planks, hangs, wall-sits: logged in seconds rather than reps. */
+const isTimed = (id) => !!(state.byId.get(id) || {}).isTimed;
+
+/** The loading select's value for an exercise, and back again. */
+const loadingOf = (ex) => (ex.isTimed ? 'time' : ex.isBodyweight ? 'yes' : 'no');
+function applyLoading(ex, v) {
+  ex.isBodyweight = v !== 'no';
+  if (v === 'time') ex.isTimed = true;
+  else delete ex.isTimed;
+}
+function loadingOptionsHtml(current) {
+  return [['no', 'exercises.weighted'], ['yes', 'exercises.bodyweightOption'], ['time', 'exercises.timedOption']]
+    .map(([v, k]) => `<option value="${v}" ${current === v ? 'selected' : ''}>${esc(t(k))}</option>`).join('');
+}
+
 function exName(id) {
   const e = state.byId.get(id);
   return e ? e.name : t('exercise.removed');
@@ -541,6 +556,7 @@ async function render() {
       <a class="btn" href="#/log">${esc(t('nav.goToLog'))}</a></div>`;
   }
   renderedKey = key;
+  tickWatch();
   // After the await, so the new markup is in place; a taller offset than the
   // fresh content simply clamps.
   view.scrollTop = keepScroll;
@@ -742,7 +758,7 @@ function sessionRowHtml(s) {
 function ghostHtml(session, entry) {
   const last = S.lastPerformance(state.sessions, entry.exerciseId, session.id);
   if (!last) return `<div class="ghost">${esc(t('log.ghostFirst'))}</div>`;
-  const w = last.weight > 0
+  const w = isTimed(entry.exerciseId) ? fmtSeconds(last.duration) : last.weight > 0
     ? `${S.fmtNum(last.weight)} ${unit()} × ${last.reps}`
     : t('count.reps', { n: last.reps });
   return `<div class="ghost">${t('log.ghostLast', {
@@ -790,7 +806,8 @@ function boostState(session, entry) {
   const series = exHistory(entry.exerciseId, session.id);
   if (!series.length) return null;
   const v = nextSetValues(session, entry);
-  const metricId = S.seriesIsBodyweight(series) ? 'reps' : state.settings.boostMetric;
+  const metricId = isTimed(entry.exerciseId) ? 'time'
+    : S.seriesIsBodyweight(series) ? 'reps' : state.settings.boostMetric;
   const b = S.boostTarget(series, S.countedSets(entry), {
     metricId, weight: v.weight, reps: v.reps, step: state.settings.weightStep,
   });
@@ -803,6 +820,7 @@ function boostValue(b, n) {
   const m = b.metric.id;
   if (m === 'volume') return S.fmtVolume(n, unit());
   if (m === 'reps') return t('count.reps', { n: S.fmtNum(n, 0) });
+  if (m === 'time') return fmtSeconds(n);
   return `${S.fmtNum(n, m === 'e1rm' ? 1 : 0)} ${unit()}`;
 }
 
@@ -820,6 +838,7 @@ function boostHeadline(b) {
   }
   if (m === 'weight') return b.weight != null ? { v: S.fmtNum(b.weight), small: unit() } : null;
   if (m === 'reps') return b.reps != null ? { v: String(b.reps), small: t('metric.reps.short') } : null;
+  if (m === 'time') return b.reps != null ? { v: fmtSeconds(b.reps), small: '' } : null;
   return b.sets != null
     ? { v: String(b.sets),
         small: t(b.sets === 1 ? 'boost.setOf' : 'boost.setsOf', { reps: b.atReps }) } : null;
@@ -840,6 +859,7 @@ function boostWays(b) {
   }
   if (m === 'weight') return b.weight != null ? t('boost.tryWeight', { weight: S.fmtNum(b.weight) }) : '';
   if (m === 'reps') return b.reps != null ? t('boost.tryReps', { reps: b.reps }) : '';
+  if (m === 'time') return b.reps != null ? t('boost.tryTime', { time: fmtSeconds(b.reps) }) : '';
   return b.sets != null ? plural('boost.moreSets', b.sets, { reps: b.atReps }) : '';
 }
 
@@ -889,6 +909,7 @@ function celebrate(b, setEl) {
 function setRowHtml(entry, set, si) {
   const ex = state.byId.get(entry.exerciseId) || {};
   const bw = ex.isBodyweight;
+  if (ex.isTimed) return timedSetRowHtml(set, si);
   return `<div class="set${set.done ? ' is-done' : ''}${set.isWarmup ? ' is-warmup' : ''}" data-set="${si}">
     <span class="num">${set.isWarmup ? esc(t('set.warmupShort')) : si + 1}</span>
     ${bw && !set.weight ? `<span class="unit-tag" style="text-align:center">${esc(t('word.bodyweight'))}</span>` : `
@@ -910,6 +931,23 @@ function setRowHtml(entry, set, si) {
   </div>`;
 }
 
+/** A set of a timed exercise: a stopwatch where the weight would be, seconds where the reps would be. */
+function timedSetRowHtml(set, si) {
+  return `<div class="set${set.done ? ' is-done' : ''}${set.isWarmup ? ' is-warmup' : ''}" data-set="${si}">
+    <span class="num">${set.isWarmup ? esc(t('set.warmupShort')) : si + 1}</span>
+    <button class="btn btn-sm watch" data-act="watch" aria-label="${esc(t('set.stopwatch'))}">${esc(t('set.watchStart'))}</button>
+    <div class="stepper">
+      <button class="step" data-act="step" data-f="duration" data-d="-1" aria-label="${esc(t('set.lessTime'))}">−</button>
+      <input class="val" data-f="duration" inputmode="numeric" enterkeyhint="done"
+             value="${Math.round(set.duration || 0)}" aria-label="${esc(t('set.secondsAria'))}">
+      <button class="step" data-act="step" data-f="duration" data-d="1" aria-label="${esc(t('set.moreTime'))}">+</button>
+    </div>
+    <button class="set-done" data-act="done" aria-pressed="${set.done ? 'true' : 'false'}" aria-label="${esc(t('set.markDone'))}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+    </button>
+  </div>`;
+}
+
 /** The card title. Tappable when the exercise still exists — it jumps
     straight to that exercise's charts on Progress. */
 function entryTitleHtml(entry) {
@@ -924,11 +962,11 @@ function entryTitleHtml(entry) {
 }
 
 /** Column labels over the steppers, so a weight box never looks like a rep box. */
-function setHeadHtml() {
+function setHeadHtml(timed = false) {
   return `<div class="set-head" aria-hidden="true">
     <span></span>
-    <span>${esc(unit().toUpperCase())}</span>
-    <span>${esc(t('word.reps'))}</span>
+    <span>${esc(timed ? t('set.watchHead') : unit().toUpperCase())}</span>
+    <span>${esc(timed ? t('set.secondsHead') : t('word.reps'))}</span>
     <span></span>
   </div>`;
 }
@@ -1010,7 +1048,7 @@ function entryHtml(session, entry, ei, run = supersetRuns(session.entries)[ei]) 
       </div>
       <button class="btn btn-sm btn-quiet" data-act="entry-menu" aria-label="${esc(t('log.exerciseOptions'))}">•••</button>
     </div>
-    ${entry.sets.length ? setHeadHtml() : ''}
+    ${entry.sets.length ? setHeadHtml(isTimed(entry.exerciseId)) : ''}
     <div class="sets">${entry.sets.map((s, i) => setRowHtml(entry, s, i)).join('')}</div>
     <div class="set-foot">
       <button class="btn btn-sm" data-act="add-set" style="flex:1">${esc(t('log.addSet'))}</button>
@@ -1105,12 +1143,13 @@ async function startRoutine(routineId) {
 function nextSetValues(session, entry) {
   if (entry.sets.length) {
     const p = entry.sets[entry.sets.length - 1];
-    return { weight: p.weight, reps: p.reps };
+    return { weight: p.weight, reps: p.reps, duration: p.duration || 0 };
   }
   const last = S.lastPerformance(state.sessions, entry.exerciseId, session.id);
-  if (last) return { weight: last.weight, reps: last.reps };
+  if (last) return { weight: last.weight, reps: last.reps, duration: last.duration || 0 };
   const ex = state.byId.get(entry.exerciseId);
-  return { weight: ex && ex.isBodyweight ? 0 : 20, reps: 8 };
+  if (ex && ex.isTimed) return { weight: 0, reps: 0, duration: 30 };
+  return { weight: ex && ex.isBodyweight ? 0 : 20, reps: 8, duration: 0 };
 }
 
 function makeSet(session, entry, isWarmup = false) {
@@ -1118,6 +1157,7 @@ function makeSet(session, entry, isWarmup = false) {
   return {
     weight: isWarmup ? Math.round((v.weight * 0.5) / 2.5) * 2.5 : v.weight,
     reps: v.reps,
+    ...(isTimed(entry.exerciseId) ? { duration: isWarmup ? Math.round(v.duration / 2) : v.duration } : {}),
     rpe: null,
     isWarmup,
     done: false,
@@ -1247,10 +1287,7 @@ function createExerciseSheet(name, onCreated) {
       <input class="input" id="n-name" value="${esc(name)}" autocapitalize="words" autocomplete="off"></div>
     ${groupFieldHtml('n-group')}
     <div class="field"><label for="n-bw">${esc(t('exercises.loading'))}</label>
-      <select class="input" id="n-bw">
-        <option value="no" selected>${esc(t('exercises.weighted'))}</option>
-        <option value="yes">${esc(t('exercises.bodyweightOption'))}</option>
-      </select></div>
+      <select class="input" id="n-bw">${loadingOptionsHtml('no')}</select></div>
     <div class="btn-row" style="margin-top:16px">
       <button class="btn" data-close>${esc(t('action.cancel'))}</button>
       <button class="btn btn-primary" data-x="create">${esc(t('exercises.create'))}</button>
@@ -1267,8 +1304,8 @@ function createExerciseSheet(name, onCreated) {
         name: nm,
         muscleGroup: readGroupField(root, 'n-group'),
         unit: unit(),
-        isBodyweight: $('#n-bw', root).value === 'yes',
       };
+      applyLoading(ex, $('#n-bw', root).value);
       await db.saveExercise(ex);
       state.exercises.push(ex);
       state.byId.set(ex.id, ex);
@@ -1470,9 +1507,9 @@ function volumeTrend(full, series) {
  * aims at the all-time best rather than at last session, and it also reports
  * how long the number has stood and whether the exercise is climbing.
  */
-function progressBoost(full, bodyweight) {
+function progressBoost(full, bodyweight, timed = false) {
   if (S.boostMetric(state.settings.boostMetric).id === 'off' || !full.length) return null;
-  const metricId = bodyweight ? 'reps' : state.settings.boostMetric;
+  const metricId = timed ? 'time' : bodyweight ? 'reps' : state.settings.boostMetric;
   const recent = full[full.length - 1];
   const at = recent.topWeight;
   const b = S.boostTarget(full, [], {
@@ -1503,10 +1540,12 @@ function renderExerciseProgress(root) {
   const ex = state.byId.get(state.progressEx);
   const full = S.exerciseSeries(state.sessions, ex.id);
   const series = S.filterWindow(full, state.progressWindow);
-  const bodyweight = S.seriesIsBodyweight(full);
+  const timed = !!ex.isTimed;
+  const bodyweight = timed || S.seriesIsBodyweight(full);
   const pr = S.personalRecords(full);
   const trend = volumeTrend(full, series);
-  const boost = progressBoost(full, bodyweight);
+  const boost = progressBoost(full, bodyweight, timed);
+  const longest = full.reduce((m, p) => (p.duration > (m ? m.duration : 0) ? p : m), null);
   const boostHead = boost ? boostHeadline(boost) : null;
 
   root.innerHTML = `
@@ -1522,9 +1561,9 @@ function renderExerciseProgress(root) {
       <p>${esc(t('progress.notTrainedBody', { name: ex.name }))}</p></div>` : `
 
     <div class="card chart-card">
-      <div class="chart-head"><p class="eyebrow">${esc(bodyweight
+      <div class="chart-head"><p class="eyebrow">${esc(timed ? t('progress.longestHold') : bodyweight
         ? t('progress.bestSetReps') : t('metric.e1rm.label'))}</p>
-        <span class="note">${esc(bodyweight ? t('progress.repsAxis') : t('progress.epley'))}</span></div>
+        <span class="note">${esc(timed ? t('progress.secondsAxis') : bodyweight ? t('progress.repsAxis') : t('progress.epley'))}</span></div>
       <div class="chart-wrap" id="c-1rm"></div>
     </div>
 
@@ -1534,7 +1573,7 @@ function renderExerciseProgress(root) {
       <div class="chart-wrap" id="c-sets"></div>
     </div>`}
 
-    <div class="card chart-card">
+    ${timed ? '' : `<div class="card chart-card">
       <div class="chart-head"><p class="eyebrow">${esc(t('progress.volumePerSession'))}</p>
         <span class="note">${esc(trend
           ? (trend.ready
@@ -1542,7 +1581,7 @@ function renderExerciseProgress(root) {
             : t('progress.trendNeeds', { label: trend.label, n: trend.period }))
           : t('progress.warmupsExcluded'))}</span></div>
       <div class="chart-wrap" id="c-svol"></div>
-    </div>
+    </div>`}
 
     ${bodyweight ? '' : `<div class="card chart-card">
       <div class="chart-head"><p class="eyebrow">${esc(t('progress.topSetWeight'))}</p><span class="note">${esc(unit().toUpperCase())}</span></div>
@@ -1561,7 +1600,15 @@ function renderExerciseProgress(root) {
       ].filter(Boolean).join(' · '))}</span>
     </div>`}
 
-    <h3 class="h-sec">${esc(t('progress.records'))}</h3>
+    ${timed ? `<h3 class="h-sec">${esc(t('progress.records'))}</h3>
+    <div class="stat-grid" style="margin-bottom:10px">
+      <div class="stat accent"><span class="k">${esc(t('progress.longestHold'))}</span>
+        <span class="v">${longest ? esc(fmtSeconds(longest.duration)) : '—'}</span>
+        <span class="m">${longest ? esc(S.fmtDate(longest.date)) : esc(t('word.noData'))}</span></div>
+      <div class="stat"><span class="k">${esc(t('progress.sessionsShort'))}</span>
+        <span class="v">${pr.sessions}</span>
+        <span class="m">${esc(plural('count.sets', pr.totalSets))}</span></div>
+    </div>` : `<h3 class="h-sec">${esc(t('progress.records'))}</h3>
     <div class="stat-grid" style="margin-bottom:10px">
       <div class="stat accent"><span class="k">${esc(t('progress.bestE1rm'))}</span>
         <span class="v">${pr.e1rm ? S.fmtNum(pr.e1rm.value, 1) : '—'}<small>${esc(unit())}</small></span>
@@ -1577,7 +1624,7 @@ function renderExerciseProgress(root) {
         return `<div class="pr"><div class="k">${esc(t('progress.repsPlus', { n: target }))}</div>
           <div class="v" style="${p ? '' : 'color:var(--dim)'}">${p ? S.fmtNum(p.value) : '—'}</div></div>`;
       }).join('')}
-    </div>
+    </div>`}
     <p class="meta">${esc(t('progress.setsLogged', {
       sessions: pr.sessions, sets: pr.totalSets }))}</p>`}`;
 
@@ -1593,10 +1640,10 @@ function renderExerciseProgress(root) {
   lineChart($('#c-1rm'),
     series.map((p) => ({
       x: p.ts,
-      y: bodyweight ? p.sets.reduce((m, s) => Math.max(m, s.reps), 0) : p.e1rm,
+      y: timed ? p.duration : bodyweight ? p.sets.reduce((m, s) => Math.max(m, s.reps), 0) : p.e1rm,
       label: label(p), xlab: label(p),
     })),
-    { format: (v) => (bodyweight
+    { format: (v) => (timed ? fmtSeconds(v) : bodyweight
       ? t('count.reps', { n: S.fmtNum(v, 0) }) : `${S.fmtNum(v, 1)} ${unit()}`),
       tickFormat: (v) => S.fmtNum(v, 0), empty, sync });
 
@@ -1607,7 +1654,7 @@ function renderExerciseProgress(root) {
         weightFormat: (v) => S.fmtNum(v, 1), repFormat: (v) => String(Math.round(v)), empty, sync });
   }
 
-  barChart($('#c-svol'),
+  if (!timed) barChart($('#c-svol'),
     series.map((p) => ({ x: p.ts, label: label(p), value: Math.round(p.volume), sub: label(p) })),
     { format: (v) => S.fmtVolume(v, unit()), height: 140, valueLabel: t('word.total'),
       overlay: trend && trend.ready ? { values: trend.values, label: trend.label } : null,
@@ -1947,7 +1994,7 @@ async function viewSettings() {
       <div class="field" style="margin-bottom:0">
         <label for="p-boost">${esc(t('settings.boostMetric'))}</label>
         <select class="input" id="p-boost" data-pref="boostMetric">
-          ${S.BOOST_METRICS.map((m) => `<option value="${m.id}"
+          ${S.BOOST_METRICS.filter((m) => m.id !== 'time').map((m) => `<option value="${m.id}"
             ${boost.id === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
         </select>
         <p class="meta" style="text-align:left;padding:6px 0 0">${esc(boostNote(boost.id))}</p>
@@ -2026,7 +2073,7 @@ function viewExercises() {
       <button class="row" data-act="edit-exercise" data-id="${esc(e.id)}">
         <span class="grow"><span class="t">${esc(e.name)}</span>
           <span class="s">${esc(e.muscleGroup || t('exercise.uncategorised'))}${
-            e.isBodyweight ? ` · ${esc(t('word.bodyweight'))}` : ''}</span></span>
+            e.isTimed ? ` · ${esc(t('word.timed'))}` : e.isBodyweight ? ` · ${esc(t('word.bodyweight'))}` : ''}</span></span>
         <span class="r">${counts.get(e.id) || 0}<em>${esc(t('exercises.sessShort'))}</em></span>
       </button>`).join('') || `<div class="empty" style="padding:26px"><p style="margin:0">${esc(t('exercises.none'))}</p></div>`}</div>`;
 }
@@ -2040,10 +2087,7 @@ function editExerciseSheet(id) {
       <input class="input" id="e-name" value="${esc(ex.name)}" autocapitalize="words"></div>
     ${groupFieldHtml('e-group', ex.muscleGroup)}
     <div class="field"><label for="e-bw">${esc(t('exercises.loading'))}</label>
-      <select class="input" id="e-bw">
-        <option value="no" ${ex.isBodyweight ? '' : 'selected'}>${esc(t('exercises.weighted'))}</option>
-        <option value="yes" ${ex.isBodyweight ? 'selected' : ''}>${esc(t('exercises.bodyweightOption'))}</option>
-      </select></div>
+      <select class="input" id="e-bw">${loadingOptionsHtml(loadingOf(ex))}</select></div>
     <div class="btn-row" style="margin-top:16px">
       <button class="btn" data-close>${esc(t('action.cancel'))}</button>
       <button class="btn btn-primary" data-x="save">${esc(t('action.save'))}</button>
@@ -2057,7 +2101,7 @@ function editExerciseSheet(id) {
       if (b.dataset.x === 'save') {
         ex.name = $('#e-name', root).value.trim() || ex.name;
         ex.muscleGroup = readGroupField(root, 'e-group');
-        ex.isBodyweight = $('#e-bw', root).value === 'yes';
+        applyLoading(ex, $('#e-bw', root).value);
         await db.saveExercise(ex);
         closeSheet();
         await reload();
@@ -2475,7 +2519,59 @@ function tickRest() {
   if (left > 0) restDone = false;
 }
 
+/* ------------------------------------------------------------ stopwatch
+
+   For timed sets. Like the rest timer it keeps a start timestamp, not a
+   count, so locking the phone mid-plank loses nothing. One runs at a time:
+   starting another stops the first and writes its time. Stopping writes the
+   seconds into the set and ticks it done — which also starts the rest timer. */
+
+const WATCH_KEY = 'flexloop.watch';
+const readWatch = () => { try { return JSON.parse(localStorage.getItem(WATCH_KEY) || 'null'); } catch { return null; } };
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+function watchRow(w) {
+  if (!w || location.hash !== '#/log' && location.hash !== `#/session/${w.sid}`) return null;
+  return $(`[data-entry="${w.ei}"] [data-set="${w.si}"]`);
+}
+
+async function toggleWatch(c) {
+  const w = readWatch();
+  const same = w && w.sid === c.session.id && w.ei === c.ei && w.si === c.si;
+  if (w) await stopWatch(w);
+  if (same) return;
+  localStorage.setItem(WATCH_KEY, JSON.stringify({ sid: c.session.id, ei: c.ei, si: c.si, start: Date.now() }));
+  tickWatch();
+}
+
+async function stopWatch(w) {
+  localStorage.removeItem(WATCH_KEY);
+  const session = sessionById(w.sid);
+  const entry = session && session.entries[w.ei];
+  const set = entry && entry.sets[w.si];
+  const row = watchRow(w);
+  if (row) {
+    const b = $('.watch', row);
+    if (b) { b.textContent = t('set.watchStart'); b.classList.remove('is-running'); }
+  }
+  if (!set) return;
+  set.duration = Math.max(1, Math.round((Date.now() - w.start) / 1000));
+  if (row) { const input = $('.val[data-f="duration"]', row); if (input) input.value = String(set.duration); }
+  if (!set.done && row) { $('[data-act="done"]', row).click(); return; }   // persists, celebrates, rests
+  await persist(session);
+}
+
+function tickWatch() {
+  const w = readWatch();
+  const row = watchRow(w);
+  if (!row) return;
+  const secs = Math.floor((Date.now() - w.start) / 1000);
+  const b = $('.watch', row);
+  if (b) { b.textContent = `■ ${clock(secs)}`; b.classList.add('is-running'); }
+}
+
 setInterval(() => {
+  tickWatch();
   tickRest();
   const el = $('[data-elapsed]');
   const s = activeSession();
@@ -2565,7 +2661,7 @@ document.addEventListener('click', async (e) => {
       const list = $('.sets', c.entryEl);
       if (!list) { render(); break; }
       const si = c.entry.sets.length - 1;
-      if (wasEmpty) list.insertAdjacentHTML('beforebegin', setHeadHtml());
+      if (wasEmpty) list.insertAdjacentHTML('beforebegin', setHeadHtml(isTimed(c.entry.exerciseId)));
       list.insertAdjacentHTML('beforeend', setRowHtml(c.entry, c.entry.sets[si], si));
       patchSummary(c.session);
       patchBoost(c.session, c.entry, c.entryEl);
@@ -2576,7 +2672,8 @@ document.addEventListener('click', async (e) => {
       if (!c.set) return;
       const f = btn.dataset.f;
       const dir = Number(btn.dataset.d);
-      const stepSize = f === 'weight' ? Number(state.settings.weightStep) || 2.5 : Number(state.settings.repStep) || 1;
+      const stepSize = f === 'weight' ? Number(state.settings.weightStep) || 2.5
+        : f === 'duration' ? 5 : Number(state.settings.repStep) || 1;
       const next = Math.max(0, Math.round(((Number(c.set[f]) || 0) + dir * stepSize) * 100) / 100);
       c.set[f] = next;
       const input = $(`.val[data-f="${f}"]`, c.setEl);
@@ -2612,6 +2709,10 @@ document.addEventListener('click', async (e) => {
 
     case 'entry-menu':
       if (c.entry) entryMenu(c);
+      break;
+
+    case 'watch':
+      if (c.set) await toggleWatch(c);
       break;
 
     case 'finish':
@@ -2910,7 +3011,7 @@ $('#view').addEventListener('input', (e) => {
     const c = ctx(el);
     if (!c.set) return;
     const raw = el.value.replace(',', '.');
-    const n = el.dataset.f === 'reps' ? parseInt(raw, 10) : parseFloat(raw);
+    const n = el.dataset.f === 'weight' ? parseFloat(raw) : parseInt(raw, 10);
     c.set[el.dataset.f] = isFinite(n) && n >= 0 ? n : 0;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -2933,7 +3034,7 @@ $('#view').addEventListener('change', async (e) => {
   if (el.classList.contains('val')) {
     const c = ctx(el);
     if (!c.set) return;
-    el.value = el.dataset.f === 'weight' ? S.fmtNum(c.set.weight) : String(c.set.reps);
+    el.value = el.dataset.f === 'weight' ? S.fmtNum(c.set.weight) : String(c.set[el.dataset.f] || 0);
     await persist(c.session);
     patchSummary(c.session);
     patchBoost(c.session, c.entry, c.entryEl);
@@ -3090,7 +3191,8 @@ function setMenu(c) {
   if (!c.set) return;
   openSheet(`
     <h2>${esc(t('setMenu.title', { n: c.si + 1 }))}</h2>
-    <p class="sub">${esc(exName(c.entry.exerciseId))} · ${S.fmtNum(c.set.weight)} ${esc(unit())} × ${c.set.reps}</p>
+    <p class="sub">${esc(exName(c.entry.exerciseId))} · ${esc(isTimed(c.entry.exerciseId)
+      ? fmtSeconds(c.set.duration) : `${S.fmtNum(c.set.weight)} ${unit()} × ${c.set.reps}`)}</p>
     <div class="rows" style="margin-top:14px">
       <button class="row" data-x="warmup"><span class="grow"><span class="t">${esc(t(c.set.isWarmup ? 'setMenu.makeWorking' : 'setMenu.markWarmup'))}</span>
         <span class="s">${esc(t('setMenu.warmupSub'))}</span></span></button>
@@ -3192,6 +3294,8 @@ function replaceExercise(session, entry) {
       if (set.done) continue;
       set.weight = set.isWarmup ? Math.round((fresh.weight * 0.5) / 2.5) * 2.5 : fresh.weight;
       set.reps = fresh.reps;
+      if (isTimed(exerciseId)) set.duration = fresh.duration;
+      else delete set.duration;
     }
     await persist(session);
     render();
@@ -3254,7 +3358,8 @@ function sessionVerdicts(session) {
     // No load in the history, or none carried today — which is also the case
     // for an exercise being logged for the first time — leaves reps as the only
     // metric with anything to say. The Log's target line applies the same rule.
-    const metricId = load <= 0 || S.seriesIsBodyweight(series) ? 'reps' : metric.id;
+    const metricId = isTimed(entry.exerciseId) ? 'time'
+      : load <= 0 || S.seriesIsBodyweight(series) ? 'reps' : metric.id;
     const v = S.sessionVerdict(series, sets, metricId, load);
     if (!v.value) continue;
     out.push({ ...v, name: exName(entry.exerciseId), metric: S.boostMetric(metricId) });

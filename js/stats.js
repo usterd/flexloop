@@ -159,6 +159,8 @@ export function exerciseSeries(sessions, exerciseId) {
       topWeightReps: tw ? Number(tw.reps) || 0 : 0,
       volume: volumeOfSets(sets),
       reps: sets.reduce((t, x) => t + (Number(x.reps) || 0), 0),
+      // Longest single hold, for timed exercises (seconds).
+      duration: sets.reduce((m, x) => Math.max(m, Number(x.duration) || 0), 0),
       setCount: sets.length,
       sets,
     });
@@ -213,6 +215,7 @@ export function lastPerformance(sessions, exerciseId, excludeSessionId = null) {
       top,
       weight: Number(top.weight) || 0,
       reps: Number(top.reps) || 0,
+      duration: sets.reduce((m, x) => Math.max(m, Number(x.duration) || 0), 0),
       volume: volumeOfSets(countedSets(entry)),
     };
   }
@@ -248,6 +251,9 @@ export const BOOST_METRICS = [
   { id: 'weight' },
   { id: 'reps' },
   { id: 'volume' },
+  // Not offered in Settings: timed exercises (planks, hangs) always use it,
+  // whatever the setting says — a hold has no load to estimate from.
+  { id: 'time' },
 ].map((m) => ({
   ...m,
   // Getters, not strings: the language can change under a metric object that
@@ -270,6 +276,8 @@ export function metricOfSets(sets, metricId, atWeight = 0) {
     case 'reps':
       return list.reduce((m, s) => ((Number(s.weight) || 0) >= atWeight
         ? Math.max(m, Number(s.reps) || 0) : m), 0);
+    case 'time':
+      return list.reduce((m, s) => Math.max(m, Number(s.duration) || 0), 0);
     default: return 0;
   }
 }
@@ -348,6 +356,11 @@ export function boostTarget(series, liveSets, opts = {}) {
       break;
     case 'reps':
       out.reps = Math.round(target) + 1;
+      break;
+    case 'time':
+      // Seconds, carried in `reps` so the shape stays the same. Five seconds
+      // is the smallest step anyone counts a hold in.
+      out.reps = Math.floor(target / 5 + 1e-9) * 5 + 5;
       break;
     case 'volume':
       if (w > 0) {

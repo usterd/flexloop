@@ -30,6 +30,12 @@ self.APP_CHANGELOG = [
     v: 'flexloop-v31',
     items: [
       {
+        en: ['Timed exercises',
+          'Set an exercise’s loading to Timed for planks, hangs and wall-sits. Its sets count seconds, with a stopwatch; stopping it saves the time and ticks the set.'],
+        de: ['Übungen auf Zeit',
+          'Belastung „Auf Zeit“ für Plank, Hängen oder Wandsitzen. Die Sätze zählen Sekunden, mit Stoppuhr; Stoppen speichert die Zeit und hakt den Satz ab.'],
+      },
+      {
         en: ['Keep the screen on',
           'Settings → Appearance → Keep screen on: never, while a session is open, or always while the app is open. No more unlocking between sets.'],
         de: ['Bildschirm bleibt an',
