@@ -146,6 +146,8 @@ function applyLang() {
     $('span', btn).textContent = t('lang.otherShort');
     btn.setAttribute('aria-label', t('lang.toggle'));
   }
+  const cal = $('#cal-btn');
+  if (cal) cal.setAttribute('aria-label', t('calendar.open'));
   const mark = $('.wordmark-link');
   if (mark) mark.setAttribute('aria-label', t('app.wordmarkLink'));
   // The theme button's label is a sentence, so it moves with the language too.
@@ -2775,6 +2777,10 @@ document.addEventListener('click', async (e) => {
       infoSheet();
       break;
 
+    case 'calendar':
+      calendarSheet();
+      break;
+
     case 'version':
       versionSheet();
       break;
@@ -3184,6 +3190,93 @@ function sessionVerdicts(session) {
  * The finish-session read-out. It replaces the old one-line toast: the same
  * summary is at the top, with what each exercise did under it.
  */
+/* ---------------------------------------------------- training calendar
+
+   A month at a time, Monday first. Each day is shaded by how many sets were
+   completed that day, in four steps measured against your busiest day ever —
+   so a month of light sessions reads as light rather than every training day
+   lighting up the same. Tapping a shaded day opens its session. */
+
+let calMonth = null;   // first of the month on show; kept while the app is open
+
+function calendarSheet() {
+  if (!calMonth) { const d = new Date(); calMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
+  openSheet(`<h2>${esc(t('calendar.title'))}</h2><div id="cal"></div>`, (root) => {
+    const box = $('#cal', root);
+    const draw = () => { box.innerHTML = calendarHtml(calMonth); };
+    draw();
+    box.addEventListener('click', (e) => {
+      const nav = e.target.closest('[data-cal]');
+      if (nav) {
+        calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + Number(nav.dataset.cal), 1);
+        draw();
+        return;
+      }
+      const day = e.target.closest('[data-day-session]');
+      if (day) {
+        closeSheet();
+        location.hash = `#/session/${day.dataset.daySession}`;
+      }
+    });
+  });
+}
+
+function calendarHtml(month) {
+  // Completed sets per day, and the first session of each day to open.
+  const perDay = new Map();
+  for (const s of state.sessions) {
+    const d = perDay.get(s.date) || { sets: 0, sessions: [] };
+    d.sets += S.sessionSetCount(s);
+    d.sessions.push(s);
+    perDay.set(s.date, d);
+  }
+  const max = Math.max(1, ...[...perDay.values()].map((d) => d.sets));
+  const level = (sets) => Math.max(1, Math.min(4, Math.ceil((sets / max) * 4)));
+
+  const y = month.getFullYear(), m = month.getMonth();
+  const days = new Date(y, m + 1, 0).getDate();
+  const lead = (new Date(y, m, 1).getDay() + 6) % 7;     // Monday = 0
+  const today = S.localDate();
+  const loc = S.locale();
+  const dows = Array.from({ length: 7 }, (_, i) =>
+    new Date(2024, 0, 1 + i).toLocaleDateString(loc, { weekday: 'narrow' }));   // 1 Jan 2024 was a Monday
+
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<span class="cal-day is-out"></span>';
+  let sessions = 0, sets = 0;
+  for (let d = 1; d <= days; d++) {
+    const iso = S.localDate(new Date(y, m, d));
+    const info = perDay.get(iso);
+    const cls = `cal-day${iso === today ? ' is-today' : ''}`;
+    if (info) {
+      sessions += info.sessions.length;
+      sets += info.sets;
+      // Oldest session of the day first: that is the one most likely meant.
+      const first = info.sessions.slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))[0];
+      cells += `<button type="button" class="${cls}" data-l="${level(info.sets)}" data-day-session="${esc(first.id)}"
+        aria-label="${esc(`${S.fmtDate(iso, { day: 'numeric', month: 'long' })} · ${summaryLine(first)}`)}">${d}</button>`;
+    } else {
+      cells += `<span class="${cls}">${d}</span>`;
+    }
+  }
+
+  return `
+    <div class="cal-nav">
+      <button type="button" class="btn btn-sm" data-cal="-1" aria-label="${esc(t('calendar.prev'))}">‹</button>
+      <h3>${esc(month.toLocaleDateString(loc, { month: 'long', year: 'numeric' }))}</h3>
+      <button type="button" class="btn btn-sm" data-cal="1" aria-label="${esc(t('calendar.next'))}">›</button>
+    </div>
+    <p class="sub" style="text-align:center;margin:0">${esc(sessions
+      ? `${plural('count.sessions', sessions)} · ${plural('count.sets', sets)}`
+      : t('calendar.none'))}</p>
+    <div class="cal-grid">
+      ${dows.map((w) => `<span class="cal-dow">${esc(w)}</span>`).join('')}
+      ${cells}
+    </div>
+    <div class="cal-legend">${esc(t('calendar.less'))}<i></i><i data-l="1"></i><i data-l="2"></i><i data-l="3"></i><i data-l="4"></i>${esc(t('calendar.more'))}</div>
+    <p class="meta" style="text-align:left;padding:8px 0 0">${esc(t('calendar.note'))}</p>`;
+}
+
 function debriefSheet(session, verdicts) {
   const rows = verdicts.map((v) => {
     const info = VERDICTS[v.verdict];

@@ -664,6 +664,15 @@ const STRINGS = {
     'Tippe auf Teilen, dann „Zum Home-Bildschirm“. Danach öffnet sie im Vollbild und läuft ohne Empfang.'],
 
   /* --------------------------------------------------------- the menus */
+  'calendar.open': ['Training calendar', 'Trainingskalender'],
+  'calendar.title': ['Training calendar', 'Trainingskalender'],
+  'calendar.prev': ['Previous month', 'Vorheriger Monat'],
+  'calendar.next': ['Next month', 'Nächster Monat'],
+  'calendar.none': ['No training this month', 'Kein Training in diesem Monat'],
+  'calendar.less': ['Less', 'Weniger'],
+  'calendar.more': ['More', 'Mehr'],
+  'calendar.note': ['Shaded by completed sets, against your busiest day. Tap a day to open it.',
+    'Eingefärbt nach erledigten Sätzen, gemessen an deinem vollsten Tag. Tippe auf einen Tag, um ihn zu öffnen.'],
   'superset.tag': ['Superset {label}', 'Supersatz {label}'],
   'superset.link': ['Superset with the next exercise', 'Supersatz mit der nächsten Übung'],
   'superset.linkSub': ['With {name}. The rest timer waits until the last one', 'Mit {name}. Der Pausentimer wartet bis zur letzten'],

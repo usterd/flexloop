@@ -30,6 +30,12 @@ self.APP_CHANGELOG = [
     v: 'flexloop-v31',
     items: [
       {
+        en: ['Training calendar',
+          'The calendar at the top right shows a month as a heat map: the more sets you finished on a day, the brighter it is. Tap a day to open it.'],
+        de: ['Trainingskalender',
+          'Der Kalender oben rechts zeigt einen Monat als Heatmap: Je mehr Sätze an einem Tag erledigt, desto heller. Ein Tipp auf den Tag öffnet ihn.'],
+      },
+      {
         en: ['Supersets',
           'In an exercise’s ••• menu, link it with the next one. The rest timer then waits until the last exercise of the run. Routines keep them too.'],
         de: ['Supersätze',
