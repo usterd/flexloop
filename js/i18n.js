@@ -694,6 +694,10 @@ const STRINGS = {
   'entryMenu.allDoneSub': ['Tick the whole exercise at once',
     'Die ganze Übung auf einmal abhaken'],
   'entryMenu.remove': ['Remove from session', 'Aus der Einheit entfernen'],
+  'entryMenu.replace': ['Replace with another exercise', 'Durch eine andere Übung ersetzen'],
+  'entryMenu.replaceSub': ['Keeps the sets; open ones refill from its last time', 'Behält die Sätze; offene werden vom letzten Mal neu befüllt'],
+  'entryMenu.replaceDup': ['{name} is already in this session', '{name} ist schon in dieser Einheit'],
+  'entryMenu.replaced': ['{was} → {name}', '{was} → {name}'],
   'entryMenu.removeSub': ['Deletes its sets here only', 'Löscht nur ihre Sätze hier'],
 
   /* -------------------------------------------------------- the debrief */

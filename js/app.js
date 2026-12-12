@@ -3092,6 +3092,8 @@ function entryMenu(c) {
         <span class="s">${esc(t('entryMenu.allDoneSub'))}</span></span></button>
       <button class="row" data-x="up"><span class="grow"><span class="t">${esc(t('routine.moveUp'))}</span></span></button>
       <button class="row" data-x="down"><span class="grow"><span class="t">${esc(t('routine.moveDown'))}</span></span></button>
+      <button class="row" data-x="swap"><span class="grow"><span class="t">${esc(t('entryMenu.replace'))}</span>
+        <span class="s">${esc(t('entryMenu.replaceSub'))}</span></span></button>
       ${supersetMenuRows(c.session.entries, c.ei,
         c.session.entries[c.ei + 1] ? exName(c.session.entries[c.ei + 1].exerciseId) : '')}
       <button class="row" data-x="rm"><span class="grow"><span class="t" style="color:var(--danger)">${esc(t('entryMenu.remove'))}</span>
@@ -3101,6 +3103,11 @@ function entryMenu(c) {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       const es = c.session.entries;
+      if (b.dataset.x === 'swap') {
+        closeSheet();
+        replaceExercise(c.session, c.entry);
+        return;
+      }
       const before = b.dataset.x === 'rm' ? snapEntries(c.session) : null;
       if (b.dataset.x === 'all') c.entry.sets.forEach((s) => { s.done = true; });
       if (b.dataset.x === 'up' && c.ei > 0) es.splice(c.ei - 1, 0, es.splice(c.ei, 1)[0]);
@@ -3120,6 +3127,33 @@ function entryMenu(c) {
         });
       }
     });
+  });
+}
+
+/**
+ * Put another exercise in this card's place — the machine is taken, say. The
+ * sets stay where they are: the ones already done keep what was lifted, the
+ * rest are prefilled afresh from the new exercise's last time. Superset links
+ * stay with the card, since it is the slot in the workout that is linked.
+ */
+function replaceExercise(session, entry) {
+  pickExercise(async (exerciseId) => {
+    if (exerciseId === entry.exerciseId) return;
+    if (session.entries.some((e) => e.exerciseId === exerciseId)) {
+      toast(t('entryMenu.replaceDup', { name: exName(exerciseId) }));
+      return;
+    }
+    const was = exName(entry.exerciseId);
+    entry.exerciseId = exerciseId;
+    const fresh = nextSetValues(session, { exerciseId, sets: [] });
+    for (const set of entry.sets) {
+      if (set.done) continue;
+      set.weight = set.isWarmup ? Math.round((fresh.weight * 0.5) / 2.5) * 2.5 : fresh.weight;
+      set.reps = fresh.reps;
+    }
+    await persist(session);
+    render();
+    toast(t('entryMenu.replaced', { was, name: exName(exerciseId) }));
   });
 }
 

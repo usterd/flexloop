@@ -30,6 +30,12 @@ self.APP_CHANGELOG = [
     v: 'flexloop-v31',
     items: [
       {
+        en: ['Swap an exercise mid-session',
+          'Machine taken? ••• → Replace with another exercise. Done sets stay as logged; open ones refill from the new exercise’s last time. Move up and down are there too.'],
+        de: ['Übung mitten im Training tauschen',
+          'Gerät besetzt? ••• → Durch eine andere Übung ersetzen. Erledigte Sätze bleiben, offene werden vom letzten Mal der neuen Übung befüllt. Verschieben geht dort auch.'],
+      },
+      {
         en: ['Training calendar',
           'The calendar at the top right shows a month as a heat map: the more sets you finished on a day, the brighter it is. Tap a day to open it.'],
         de: ['Trainingskalender',
