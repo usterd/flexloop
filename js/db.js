@@ -135,6 +135,8 @@ export const DEFAULT_REST_OPTIONS = [60, 90, 120, 150, 180, 240, 300];
 export const DEFAULT_WEIGHT_STEPS = [1, 1.25, 2.5, 5];
 export const DEFAULT_TREND_PERIODS = [3, 5, 8, 10, 12];
 
+export const KEEP_AWAKE = ['off', 'session', 'always'];
+
 const DEFAULT_SETTINGS = {
   unit: 'kg',              // display unit for every weight
   theme: 'dark',           // 'dark' | 'light' | 'auto' (follow the system)
@@ -158,6 +160,9 @@ const DEFAULT_SETTINGS = {
   // The metric the Log's "beat it" line targets: 'off' | 'e1rm' | 'weight' |
   // 'reps' | 'volume'. See stats.boostTarget.
   boostMetric: 'e1rm',
+  // Keep the screen from dimming: 'off' | 'session' (while a session is open)
+  // | 'always' (whenever the app is on screen). See syncWakeLock in app.js.
+  keepAwake: 'off',
 };
 
 /** Whole px, 0 to TEXT_SIZE_MAX. Anything else is 0 — the size it shipped at. */
@@ -185,6 +190,7 @@ function withDefaults(stored) {
   // A hand-edited backup could carry anything here, and this one is written
   // straight into the stylesheet: clamp it to the whole px the scale offers.
   s.textSize = cleanTextSize(s.textSize);
+  if (!KEEP_AWAKE.includes(s.keepAwake)) s.keepAwake = 'off';
   return s;
 }
 

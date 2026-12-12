@@ -30,6 +30,12 @@ self.APP_CHANGELOG = [
     v: 'flexloop-v31',
     items: [
       {
+        en: ['Keep the screen on',
+          'Settings → Appearance → Keep screen on: never, while a session is open, or always while the app is open. No more unlocking between sets.'],
+        de: ['Bildschirm bleibt an',
+          'Einstellungen → Darstellung → Bildschirm anlassen: nie, während eine Einheit läuft, oder immer, solange die App offen ist. Kein Entsperren mehr zwischen Sätzen.'],
+      },
+      {
         en: ['Swap an exercise mid-session',
           'Machine taken? ••• → Replace with another exercise. Done sets stay as logged; open ones refill from the new exercise’s last time. Move up and down are there too.'],
         de: ['Übung mitten im Training tauschen',

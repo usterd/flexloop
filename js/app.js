@@ -552,7 +552,38 @@ async function render() {
   // The info button explains whatever is on screen, so its label moves too.
   const info = $('#info-btn');
   if (info) info.setAttribute('aria-label', t('nav.about', { title: infoFor(tab).title }));
+  // Starting, finishing or discarding a session all end in a render.
+  syncWakeLock();
 }
+
+/* ------------------------------------------------------------- wake lock
+
+   Settings → Appearance → Keep screen on. The browser drops the lock by
+   itself whenever the page is hidden, so it is asked for again each time the
+   app comes back on screen, and after every render — which is where a session
+   starts or ends. Where the API is missing (iOS before 16.4) this does nothing. */
+
+let wakeLock = null;
+
+async function syncWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  const mode = state.settings.keepAwake;
+  const want = document.visibilityState === 'visible'
+    && (mode === 'always' || (mode === 'session' && !!activeSession()));
+  if (want && !wakeLock) {
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch (err) {
+      wakeLock = null;   // low battery mode, or no user gesture yet — try again later
+    }
+  } else if (!want && wakeLock) {
+    const l = wakeLock;
+    wakeLock = null;
+    try { await l.release(); } catch { /* already gone */ }
+  }
+}
+document.addEventListener('visibilitychange', syncWakeLock);
 
 window.addEventListener('hashchange', render);
 
@@ -1859,6 +1890,15 @@ async function viewSettings() {
         <p class="meta" style="text-align:left;padding:6px 0 0">
           ${esc(t('settings.languageNote', { code: t('lang.otherShort') }))}</p>
       </div>
+      <div class="field">
+        <label for="p-awake">${esc(t('settings.keepAwake'))}</label>
+        <select class="input" id="p-awake" data-pref="keepAwake">
+          ${db.KEEP_AWAKE.map((id) => `<option value="${id}"
+            ${state.settings.keepAwake === id ? 'selected' : ''}>${esc(t(`settings.keepAwake.${id}`))}</option>`).join('')}
+        </select>
+        <p class="meta" style="text-align:left;padding:6px 0 0">
+          ${esc(t('wakeLock' in navigator ? 'settings.keepAwakeNote' : 'settings.keepAwakeUnsupported'))}</p>
+      </div>
       <div class="field" style="margin-bottom:0">
         <label for="p-textsize">${esc(t('settings.textSize'))}</label>
         <select class="input" id="p-textsize" data-pref="textSize">
@@ -2921,10 +2961,12 @@ $('#view').addEventListener('change', async (e) => {
     else if (key === 'boostMetric') v = S.boostMetric(v).id;
     else if (key === 'theme') v = THEMES.some((th) => th.id === v) ? v : 'dark';
     else if (key === 'textSize') v = db.cleanTextSize(v);
+    else if (key === 'keepAwake') v = db.KEEP_AWAKE.includes(v) ? v : 'off';
     state.settings[key] = v;
     db.saveSettings(state.settings);
     if (key === 'theme') applyTheme();
     if (key === 'textSize') applyTextSize();
+    if (key === 'keepAwake') syncWakeLock();
     toast(t('settings.prefSaved'));
     // Some of these change what the rest of the screen says: the unit relabels
     // the weight steps, turning the trend off hides its length select, the
