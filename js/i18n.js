@@ -664,6 +664,11 @@ const STRINGS = {
     'Tippe auf Teilen, dann „Zum Home-Bildschirm“. Danach öffnet sie im Vollbild und läuft ohne Empfang.'],
 
   /* --------------------------------------------------------- the menus */
+  'superset.tag': ['Superset {label}', 'Supersatz {label}'],
+  'superset.link': ['Superset with the next exercise', 'Supersatz mit der nächsten Übung'],
+  'superset.linkSub': ['With {name}. The rest timer waits until the last one', 'Mit {name}. Der Pausentimer wartet bis zur letzten'],
+  'superset.unlink': ['Leave the superset', 'Aus dem Supersatz lösen'],
+  'superset.unlinkSub': ['Superset {label} keeps the others', 'Supersatz {label} behält die anderen'],
   'setMenu.title': ['Set {n}', 'Satz {n}'],
   'setMenu.makeWorking': ['Make it a working set', 'Zum Arbeitssatz machen'],
   'setMenu.markWarmup': ['Mark as warmup', 'Als Aufwärmsatz markieren'],

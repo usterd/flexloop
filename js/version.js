@@ -30,6 +30,12 @@ self.APP_CHANGELOG = [
     v: 'flexloop-v31',
     items: [
       {
+        en: ['Supersets',
+          'In an exercise’s ••• menu, link it with the next one. The rest timer then waits until the last exercise of the run. Routines keep them too.'],
+        de: ['Supersätze',
+          'Im •••-Menü einer Übung lässt sie sich mit der nächsten verbinden. Der Pausentimer wartet dann bis zur letzten Übung. Routinen übernehmen das.'],
+      },
+      {
         en: ['Undo after deleting',
           'Deleting a set, removing an exercise, or deleting a session, exercise or routine now shows Undo for six seconds.'],
         de: ['Rückgängig nach dem Löschen',

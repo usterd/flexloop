@@ -620,7 +620,7 @@ function viewLog() {
     <h2 class="h-big">${esc(S.fmtDate(session.date, { weekday: 'long', day: 'numeric', month: 'short' }))}</h2>
     <p class="sub" data-live-summary>${esc(summaryLine(session))} · <span data-elapsed>${elapsed(session)}</span></p>
     <div style="height:16px"></div>
-    <div data-entries>${(session.entries || []).map((e, i) => entryHtml(session, e, i)).join('')}</div>
+    <div data-entries>${entriesHtml(session)}</div>
     <button class="btn btn-block" data-act="pick-exercise">${esc(t('log.addExercise'))}</button>
     ${saveRoutineBtnHtml(session)}
     <div class="field" style="margin-top:20px">
@@ -629,6 +629,11 @@ function viewLog() {
     </div>
     <button class="btn btn-primary btn-block btn-lg" data-act="finish">${esc(t('log.finishSession'))}</button>
     <button class="btn btn-quiet btn-block btn-sm" style="margin-top:8px" data-act="discard">${esc(t('log.discardSession'))}</button>`;
+}
+
+function entriesHtml(session) {
+  const runs = supersetRuns(session.entries);
+  return (session.entries || []).map((e, i) => entryHtml(session, e, i, runs[i])).join('');
 }
 
 /** Sits under "+ Add exercise": this list of exercises *is* the routine. */
@@ -895,10 +900,77 @@ function setHeadHtml() {
   </div>`;
 }
 
-function entryHtml(session, entry, ei) {
-  return `<section class="card" data-entry="${ei}">
+/* ------------------------------------------------------------ supersets
+
+   A superset is a run of neighbouring exercises carrying the same `group` id —
+   on session entries and on routine items alike. Only runs count: move one
+   member away, or remove its partner, and a lone group id simply means
+   nothing, so no edit can leave a superset half-broken. */
+
+/** Per item: null, or { label: 'A', first, last } for members of a run of 2+. */
+function supersetRuns(list) {
+  const out = (list || []).map(() => null);
+  let letter = 0;
+  for (let i = 0; i < out.length;) {
+    const g = list[i] && list[i].group;
+    let j = i + 1;
+    while (g && j < list.length && list[j] && list[j].group === g) j++;
+    if (g && j - i >= 2) {
+      const label = String.fromCharCode(65 + (letter++ % 26));
+      for (let k = i; k < j; k++) out[k] = { label, first: k === i, last: k === j - 1 };
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** Join item i with the one after it, merging the follower's run if it has one. */
+function linkWithNext(list, i) {
+  const a = list[i], b = list[i + 1];
+  if (!a || !b) return;
+  const g = a.group || uid('ss');
+  const old = b.group;
+  a.group = g;
+  b.group = g;
+  if (old) for (let k = i + 2; k < list.length && list[k].group === old; k++) list[k].group = g;
+}
+
+/** Take item i out of its superset. If that splits a run in two, the tail gets a new id. */
+function unlink(list, i) {
+  const g = list[i] && list[i].group;
+  if (!g) return;
+  delete list[i].group;
+  if (list[i + 1] && list[i + 1].group === g && list[i - 1] && list[i - 1].group === g) {
+    const ng = uid('ss');
+    for (let k = i + 1; k < list.length && list[k].group === g; k++) list[k].group = ng;
+  }
+}
+
+/** The two superset rows of a ••• menu: join the next one, or leave. */
+function supersetMenuRows(list, i, nextName) {
+  const run = supersetRuns(list)[i];
+  const rows = [];
+  if (i < list.length - 1 && !(run && !run.last)) {
+    rows.push(`<button class="row" data-x="ss-link"><span class="grow"><span class="t">${esc(t('superset.link'))}</span>
+      <span class="s">${esc(t('superset.linkSub', { name: nextName }))}</span></span></button>`);
+  }
+  if (run) {
+    rows.push(`<button class="row" data-x="ss-unlink"><span class="grow"><span class="t">${esc(t('superset.unlink'))}</span>
+      <span class="s">${esc(t('superset.unlinkSub', { label: run.label }))}</span></span></button>`);
+  }
+  return rows.join('');
+}
+
+function supersetTagHtml(run) {
+  return run ? `<span class="ss-tag">${esc(t('superset.tag', { label: run.label }))}</span>` : '';
+}
+
+function entryHtml(session, entry, ei, run = supersetRuns(session.entries)[ei]) {
+  const ss = run ? ` is-ss${run.first ? ' ss-first' : ''}${run.last ? ' ss-last' : ''}` : '';
+  return `<section class="card${ss}" data-entry="${ei}">
     <div class="card-head">
       <div style="min-width:0">
+        ${supersetTagHtml(run)}
         ${entryTitleHtml(entry)}
         ${ghostHtml(session, entry)}
         ${boostHtml(session, entry)}
@@ -977,6 +1049,7 @@ async function startRoutine(routineId) {
     let entry = session.entries.find((e) => e.exerciseId === it.exerciseId);
     if (!entry) {
       entry = { exerciseId: it.exerciseId, sets: [] };
+      if (it.group) entry.group = it.group;
       session.entries.push(entry);
     }
     // Each set prefills from the one before it, exactly as tapping "+ Set" would.
@@ -1202,7 +1275,7 @@ function viewSession(id) {
     <h2 class="h-big">${esc(S.fmtDate(session.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     <p class="sub">${esc(summaryLine(session))}</p>
     <div style="height:16px"></div>
-    <div data-entries>${(session.entries || []).map((e, i) => entryHtml(session, e, i)).join('')}</div>
+    <div data-entries>${entriesHtml(session)}</div>
     <button class="btn btn-block" data-act="pick-exercise">${esc(t('log.addExercise'))}</button>
     ${saveRoutineBtnHtml(session)}
     <div class="field" style="margin-top:20px">
@@ -2034,10 +2107,10 @@ function viewRoutine(id) {
       ? ` · ${esc(plural('routine.skipped', missing))}` : ''}</p>
     <div style="height:14px"></div>
 
-    ${items.length ? `<div class="rt-list">${items.map((it, i) => {
+    ${items.length ? `<div class="rt-list">${(() => { const runs = supersetRuns(items); return items.map((it, i) => {
       const ex = state.byId.get(it.exerciseId);
-      return `<div class="rt-item" data-i="${i}">
-        <span class="rt-name${ex ? '' : ' is-gone'}">${esc(ex ? ex.name : t('exercise.removed'))}</span>
+      return `<div class="rt-item${runs[i] ? ' is-ss' : ''}" data-i="${i}">
+        <span class="rt-name${ex ? '' : ' is-gone'}">${supersetTagHtml(runs[i])}${esc(ex ? ex.name : t('exercise.removed'))}</span>
         <span class="rt-sets">
           <button class="step" data-act="routine-sets" data-d="-1" aria-label="${esc(t('routine.fewerSets'))}">−</button>
           <span class="rt-n">${setCountOf(it)}<em>${esc(t('routine.setsShort'))}</em></span>
@@ -2045,7 +2118,7 @@ function viewRoutine(id) {
         </span>
         <button class="btn btn-sm btn-quiet" data-act="routine-item-menu" aria-label="${esc(t('action.options'))}">•••</button>
       </div>`;
-    }).join('')}</div>` : `<div class="empty" style="padding:26px 10px">
+    }).join(''); })()}</div>` : `<div class="empty" style="padding:26px 10px">
       <p style="margin:0">${esc(t('routine.empty'))}</p></div>`}
 
     <button class="btn btn-block" data-act="routine-add">${esc(t('routine.addExercise'))}</button>
@@ -2074,6 +2147,7 @@ function routineItemMenu(r, i) {
     <div class="rows" style="margin-top:14px">
       <button class="row" data-x="up"><span class="grow"><span class="t">${esc(t('routine.moveUp'))}</span></span></button>
       <button class="row" data-x="down"><span class="grow"><span class="t">${esc(t('routine.moveDown'))}</span></span></button>
+      ${supersetMenuRows(r.items, i, r.items[i + 1] ? exName(r.items[i + 1].exerciseId) : '')}
       <button class="row" data-x="rm"><span class="grow"><span class="t" style="color:var(--danger)">${esc(t('routine.removeItem'))}</span>
         <span class="s">${esc(t('routine.removeItemSub'))}</span></span></button>
     </div>`, (root) => {
@@ -2084,6 +2158,8 @@ function routineItemMenu(r, i) {
       const before = b.dataset.x === 'rm' ? list.slice() : null;
       if (b.dataset.x === 'up' && i > 0) list.splice(i - 1, 0, list.splice(i, 1)[0]);
       if (b.dataset.x === 'down' && i < list.length - 1) list.splice(i + 1, 0, list.splice(i, 1)[0]);
+      if (b.dataset.x === 'ss-link') linkWithNext(list, i);
+      if (b.dataset.x === 'ss-unlink') unlink(list, i);
       if (b.dataset.x === 'rm') list.splice(i, 1);
       await saveRoutine(r);
       closeSheet();
@@ -2107,6 +2183,7 @@ async function saveSessionAsRoutine(session) {
       exerciseId: e.exerciseId,
       // Warmups are per-day, not part of the plan.
       sets: Math.max(1, e.sets.filter((s) => !s.isWarmup).length),
+      ...(e.group ? { group: e.group } : {}),
     }));
   if (!items.length) {
     toast(t('routine.nothingToSave'));
@@ -2482,7 +2559,10 @@ document.addEventListener('click', async (e) => {
       patchBoost(c.session, c.entry, c.entryEl);
       const after = c.set.done ? boostState(c.session, c.entry) : null;
       if (after && after.achieved && before && !before.achieved) celebrate(after, c.setEl);
-      if (c.set.done && state.settings.restTimerAuto && !c.set.isWarmup) {
+      // Inside a superset you go straight on to the next exercise: the rest
+      // comes after the last one of the run.
+      const run = supersetRuns(c.session.entries)[c.ei];
+      if (c.set.done && state.settings.restTimerAuto && !c.set.isWarmup && (!run || run.last)) {
         startRest(state.settings.restTimerSeconds);
       }
       break;
@@ -3006,6 +3086,8 @@ function entryMenu(c) {
         <span class="s">${esc(t('entryMenu.allDoneSub'))}</span></span></button>
       <button class="row" data-x="up"><span class="grow"><span class="t">${esc(t('routine.moveUp'))}</span></span></button>
       <button class="row" data-x="down"><span class="grow"><span class="t">${esc(t('routine.moveDown'))}</span></span></button>
+      ${supersetMenuRows(c.session.entries, c.ei,
+        c.session.entries[c.ei + 1] ? exName(c.session.entries[c.ei + 1].exerciseId) : '')}
       <button class="row" data-x="rm"><span class="grow"><span class="t" style="color:var(--danger)">${esc(t('entryMenu.remove'))}</span>
         <span class="s">${esc(t('entryMenu.removeSub'))}</span></span></button>
     </div>`, (root) => {
@@ -3017,6 +3099,8 @@ function entryMenu(c) {
       if (b.dataset.x === 'all') c.entry.sets.forEach((s) => { s.done = true; });
       if (b.dataset.x === 'up' && c.ei > 0) es.splice(c.ei - 1, 0, es.splice(c.ei, 1)[0]);
       if (b.dataset.x === 'down' && c.ei < es.length - 1) es.splice(c.ei + 1, 0, es.splice(c.ei, 1)[0]);
+      if (b.dataset.x === 'ss-link') linkWithNext(es, c.ei);
+      if (b.dataset.x === 'ss-unlink') unlink(es, c.ei);
       if (b.dataset.x === 'rm') es.splice(c.ei, 1);
       await persist(c.session);
       closeSheet();
