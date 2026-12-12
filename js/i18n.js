@@ -87,6 +87,10 @@ export function list(key) {
 
 const STRINGS = {
   /* ----------------------------------------------------------- generic */
+  'action.undo': ['Undo', 'Rückgängig'],
+  'undo.restored': ['Restored', 'Wiederhergestellt'],
+  'undo.setDeleted': ['Set deleted', 'Satz gelöscht'],
+  'undo.exerciseRemoved': ['{name} removed', '{name} entfernt'],
   'action.cancel': ['Cancel', 'Abbrechen'],
   'action.save': ['Save', 'Speichern'],
   'action.confirm': ['Confirm', 'Bestätigen'],
@@ -669,7 +673,7 @@ const STRINGS = {
   'setMenu.duplicateSub': ['Same weight and reps, added below',
     'Gleiches Gewicht, gleiche Wiederholungen, darunter eingefügt'],
   'setMenu.delete': ['Delete set', 'Satz löschen'],
-  'setMenu.deleteSub': ['Cannot be undone', 'Kann nicht rückgängig gemacht werden'],
+  'setMenu.deleteSub': ['Undo stays on screen for a few seconds', 'Rückgängig bleibt ein paar Sekunden sichtbar'],
 
   'entryMenu.sub': ['{sets} in this session', '{sets} in dieser Einheit'],
   'entryMenu.allDone': ['Mark every set done', 'Alle Sätze abhaken'],

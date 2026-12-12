@@ -22,10 +22,21 @@
    phone.
    ========================================================================= */
 
-self.APP_VERSION = 'flexloop-v30';
+self.APP_VERSION = 'flexloop-v31';
 
 /* Newest first. `v` is the cache name that shipped the entries under it. */
 self.APP_CHANGELOG = [
+  {
+    v: 'flexloop-v31',
+    items: [
+      {
+        en: ['Undo after deleting',
+          'Deleting a set, removing an exercise, or deleting a session, exercise or routine now shows Undo for six seconds.'],
+        de: ['Rückgängig nach dem Löschen',
+          'Wer einen Satz löscht, eine Übung entfernt oder eine Einheit, Übung oder Routine löscht, sieht jetzt sechs Sekunden lang „Rückgängig“.'],
+      },
+    ],
+  },
   {
     v: 'flexloop-v30',
     items: [

@@ -200,6 +200,17 @@ function toast(message, actionLabel, onAction, ms = 3200) {
   if (ms) toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+/** A deletion's toast, with Undo for six seconds. `restore` puts it back. */
+function offerUndo(message, restore) {
+  toast(message, t('action.undo'), async () => {
+    await restore();
+    toast(t('undo.restored'));
+  }, 6000);
+}
+
+/** A deep copy of a session's exercises, to put back after a deletion. */
+const snapEntries = (session) => JSON.parse(JSON.stringify(session.entries || []));
+
 /* ------------------------------------------------------------------ sheet */
 
 /**
@@ -1948,7 +1959,11 @@ function editExerciseSheet(id) {
         await db.deleteExercise(ex.id);
         await reload();
         render();
-        toast(t('exercises.deleted'));
+        offerUndo(t('exercises.deleted'), async () => {
+          await db.saveExercise(ex);
+          await reload();
+          render();
+        });
       }
     });
   });
@@ -2066,12 +2081,20 @@ function routineItemMenu(r, i) {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       const list = r.items;
+      const before = b.dataset.x === 'rm' ? list.slice() : null;
       if (b.dataset.x === 'up' && i > 0) list.splice(i - 1, 0, list.splice(i, 1)[0]);
       if (b.dataset.x === 'down' && i < list.length - 1) list.splice(i + 1, 0, list.splice(i, 1)[0]);
       if (b.dataset.x === 'rm') list.splice(i, 1);
       await saveRoutine(r);
       closeSheet();
       render();
+      if (before) {
+        offerUndo(t('undo.exerciseRemoved', { name: ex ? ex.name : t('exercise.removed') }), async () => {
+          r.items = before;
+          await saveRoutine(r);
+          render();
+        });
+      }
     });
   });
 }
@@ -2485,7 +2508,12 @@ document.addEventListener('click', async (e) => {
       await reload();
       stopRest();
       render();
-      toast(t('session.discarded'));
+      offerUndo(t('session.discarded'), async () => {
+        await db.saveSession(s);
+        await reload();
+        location.hash = '#/log';
+        render();
+      });
       break;
     }
 
@@ -2503,7 +2531,12 @@ document.addEventListener('click', async (e) => {
       await db.deleteSession(s.id);
       await reload();
       location.hash = '#/history';
-      toast(t('session.deleted'));
+      offerUndo(t('session.deleted'), async () => {
+        await db.saveSession(s);
+        await reload();
+        location.hash = `#/session/${s.id}`;
+        render();
+      });
       break;
     }
 
@@ -2593,7 +2626,12 @@ document.addEventListener('click', async (e) => {
       await db.deleteRoutine(r.id);
       state.routines = state.routines.filter((x) => x.id !== r.id);
       location.hash = '#/routines';
-      toast(t('routine.deleted'));
+      offerUndo(t('routine.deleted'), async () => {
+        await db.saveRoutine(r);
+        state.routines = sortRoutines(state.routines.concat([r]));
+        location.hash = `#/routine/${r.id}`;
+        render();
+      });
       break;
     }
 
@@ -2938,6 +2976,7 @@ function setMenu(c) {
       if (!b) return;
       if (b.dataset.x === 'warmup') c.set.isWarmup = !c.set.isWarmup;
       if (b.dataset.x === 'dup') c.entry.sets.splice(c.si + 1, 0, { ...c.set, done: false });
+      const before = b.dataset.x === 'del' ? snapEntries(c.session) : null;
       if (b.dataset.x === 'del') {
         c.entry.sets.splice(c.si, 1);
         if (!c.entry.sets.length) c.session.entries.splice(c.ei, 1);
@@ -2945,6 +2984,14 @@ function setMenu(c) {
       await persist(c.session);
       closeSheet();
       render();
+      if (before) {
+        const session = c.session;
+        offerUndo(t('undo.setDeleted'), async () => {
+          session.entries = before;
+          await persist(session);
+          render();
+        });
+      }
     });
   });
 }
@@ -2966,6 +3013,7 @@ function entryMenu(c) {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       const es = c.session.entries;
+      const before = b.dataset.x === 'rm' ? snapEntries(c.session) : null;
       if (b.dataset.x === 'all') c.entry.sets.forEach((s) => { s.done = true; });
       if (b.dataset.x === 'up' && c.ei > 0) es.splice(c.ei - 1, 0, es.splice(c.ei, 1)[0]);
       if (b.dataset.x === 'down' && c.ei < es.length - 1) es.splice(c.ei + 1, 0, es.splice(c.ei, 1)[0]);
@@ -2973,6 +3021,14 @@ function entryMenu(c) {
       await persist(c.session);
       closeSheet();
       render();
+      if (before) {
+        const session = c.session;
+        offerUndo(t('undo.exerciseRemoved', { name: exName(c.entry.exerciseId) }), async () => {
+          session.entries = before;
+          await persist(session);
+          render();
+        });
+      }
     });
   });
 }
