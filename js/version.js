@@ -22,10 +22,91 @@
    phone.
    ========================================================================= */
 
-self.APP_VERSION = 'flexloop-v28';
+self.APP_VERSION = 'flexloop-v31';
 
 /* Newest first. `v` is the cache name that shipped the entries under it. */
 self.APP_CHANGELOG = [
+  {
+    v: 'flexloop-v31',
+    items: [
+      {
+        en: ['Timed exercises',
+          'Set an exercise’s loading to Timed for planks, hangs and wall-sits. Its sets count seconds, with a stopwatch; stopping it saves the time and ticks the set.'],
+        de: ['Übungen auf Zeit',
+          'Belastung „Auf Zeit“ für Plank, Hängen oder Wandsitzen. Die Sätze zählen Sekunden, mit Stoppuhr; Stoppen speichert die Zeit und hakt den Satz ab.'],
+      },
+      {
+        en: ['Keep the screen on',
+          'Settings → Appearance → Keep screen on: never, while a session is open, or always while the app is open. No more unlocking between sets.'],
+        de: ['Bildschirm bleibt an',
+          'Einstellungen → Darstellung → Bildschirm anlassen: nie, während eine Einheit läuft, oder immer, solange die App offen ist. Kein Entsperren mehr zwischen Sätzen.'],
+      },
+      {
+        en: ['Swap an exercise mid-session',
+          'Machine taken? ••• → Replace with another exercise. Done sets stay as logged; open ones refill from the new exercise’s last time. Move up and down are there too.'],
+        de: ['Übung mitten im Training tauschen',
+          'Gerät besetzt? ••• → Durch eine andere Übung ersetzen. Erledigte Sätze bleiben, offene werden vom letzten Mal der neuen Übung befüllt. Verschieben geht dort auch.'],
+      },
+      {
+        en: ['Training calendar',
+          'The calendar at the top right shows a month like a wall calendar: each day carries its total volume, shaded brighter the busier it was. Tap a day to open it.'],
+        de: ['Trainingskalender',
+          'Der Kalender oben rechts zeigt einen Monat wie ein Wandkalender: Jeder Tag trägt sein Gesamtvolumen, heller je voller. Ein Tipp auf den Tag öffnet ihn.'],
+      },
+      {
+        en: ['Supersets',
+          'In an exercise’s ••• menu, link it with the next one. The rest timer then waits until the last exercise of the run. Routines keep them too.'],
+        de: ['Supersätze',
+          'Im •••-Menü einer Übung lässt sie sich mit der nächsten verbinden. Der Pausentimer wartet dann bis zur letzten Übung. Routinen übernehmen das.'],
+      },
+      {
+        en: ['Undo after deleting',
+          'Deleting a set, removing an exercise, or deleting a session, exercise or routine now shows Undo for six seconds.'],
+        de: ['Rückgängig nach dem Löschen',
+          'Wer einen Satz löscht, eine Übung entfernt oder eine Einheit, Übung oder Routine löscht, sieht jetzt sechs Sekunden lang „Rückgängig“.'],
+      },
+    ],
+  },
+  {
+    v: 'flexloop-v30',
+    items: [
+      {
+        en: ['Reload app really updates',
+          'It now asks for a new version first, waits for it to take over, then reloads. Before, it reloaded the old cached copy and stayed on the same version.'],
+        de: ['App neu laden aktualisiert wirklich',
+          'Es fragt jetzt zuerst nach einer neuen Version, wartet auf deren Übernahme und lädt dann neu. Zuvor lud es die alte, zwischengespeicherte Kopie und blieb auf derselben Version.'],
+      },
+      {
+        en: ['Check for update sees new versions',
+          'The update check no longer reads a cached copy of the version file, so it stops saying “up to date” while a newer build is already online.'],
+        de: ['Update-Prüfung erkennt neue Versionen',
+          'Die Update-Prüfung liest keine zwischengespeicherte Kopie der Versionsdatei mehr und meldet nicht länger „aktuell“, obwohl schon ein neuerer Build online ist.'],
+      },
+    ],
+  },
+  {
+    v: 'flexloop-v29',
+    items: [
+      {
+        en: ['Muscle group is a dropdown',
+          'New and edited exercises pick from the groups you already use — legs, core, upper body — or add a new one. Fewer near-duplicates in the stats.'],
+        de: ['Muskelgruppe als Dropdown',
+          'Neue und bearbeitete Übungen wählen aus den Gruppen, die du schon nutzt — Beine, Bauch, Oberkörper — oder legen eine neue an. Weniger Beinahe-Dubletten in den Statistiken.'],
+      },
+      {
+        en: ['The form stays above the keyboard',
+          'The sheet now follows the visible screen, so the field you are typing in is no longer hidden behind the keyboard.'],
+        de: ['Das Formular bleibt über der Tastatur',
+          'Das Blatt folgt jetzt dem sichtbaren Bildschirm, sodass das Feld, in das du tippst, nicht mehr hinter der Tastatur verschwindet.'],
+      },
+      {
+        en: ['Fields no longer lock up mid-workout',
+          'Switching from the picker to the new-exercise form now releases the old input first, which left the fields unselectable until the app was closed.'],
+        de: ['Felder hängen nicht mehr mitten im Training',
+          'Der Wechsel von der Auswahl zum Formular gibt jetzt zuerst das alte Eingabefeld frei — es hatte die Felder bis zum Schließen der App unauswählbar gemacht.'],
+      },
+    ],
+  },
   {
     v: 'flexloop-v28',
     items: [

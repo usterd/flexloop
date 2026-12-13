@@ -146,6 +146,8 @@ function applyLang() {
     $('span', btn).textContent = t('lang.otherShort');
     btn.setAttribute('aria-label', t('lang.toggle'));
   }
+  const cal = $('#cal-btn');
+  if (cal) cal.setAttribute('aria-label', t('calendar.open'));
   const mark = $('.wordmark-link');
   if (mark) mark.setAttribute('aria-label', t('app.wordmarkLink'));
   // The theme button's label is a sentence, so it moves with the language too.
@@ -200,6 +202,17 @@ function toast(message, actionLabel, onAction, ms = 3200) {
   if (ms) toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+/** A deletion's toast, with Undo for six seconds. `restore` puts it back. */
+function offerUndo(message, restore) {
+  toast(message, t('action.undo'), async () => {
+    await restore();
+    toast(t('undo.restored'));
+  }, 6000);
+}
+
+/** A deep copy of a session's exercises, to put back after a deletion. */
+const snapEntries = (session) => JSON.parse(JSON.stringify(session.entries || []));
+
 /* ------------------------------------------------------------------ sheet */
 
 /**
@@ -217,6 +230,10 @@ let sheetDismiss = null;
 function openSheet(html, wire, onDismiss) {
   const sheet = $('#sheet');
   const old = $('#sheet-body');
+  // Replacing the node under a focused input (the picker's search box, when it
+  // hands over to a form) strands iOS with a keyboard bound to nothing: later
+  // fields then refuse to take focus until the app is closed. Let go first.
+  blurActive();
   // Sheets delegate their clicks from #sheet-body, and closing only emptied it,
   // so every sheet used to leave its listener behind on a node the next sheet
   // reused. Two menus opened in a row then both acted on one tap — with stale
@@ -230,6 +247,7 @@ function openSheet(html, wire, onDismiss) {
   if (wire) wire(body);
 }
 function closeSheet() {
+  blurActive();
   // Cleared before the call, not after: the callback is free to open a sheet of
   // its own, and would otherwise have its dismiss handler wiped by this one.
   const fn = sheetDismiss;
@@ -239,6 +257,37 @@ function closeSheet() {
   resetPanel();
   if (fn) fn();
 }
+function blurActive() {
+  const a = document.activeElement;
+  if (a && a !== document.body && typeof a.blur === 'function') a.blur();
+}
+
+/* With the keyboard up, the sheet is laid out against the *layout* viewport,
+   which the keyboard covers — so the field you are typing in sat behind it.
+   Pin the sheet to the visual viewport instead, and keep the focused field in
+   view inside the panel. */
+(function wireSheetViewport() {
+  const vv = window.visualViewport;
+  const sheet = $('#sheet');
+  if (!vv) return;
+  const fit = () => {
+    if (sheet.hidden) return;
+    sheet.style.top = `${vv.offsetTop}px`;
+    sheet.style.height = `${vv.height}px`;
+    sheet.style.bottom = 'auto';
+    const a = document.activeElement;
+    if (a && sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
+      a.scrollIntoView({ block: 'center' });
+    }
+  };
+  const reset = () => { sheet.style.top = ''; sheet.style.height = ''; sheet.style.bottom = ''; };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  sheet.addEventListener('focusin', () => setTimeout(fit, 120));
+  new MutationObserver(() => { if (sheet.hidden) { reset(); window.scrollTo(0, 0); } else fit(); })
+    .observe(sheet, { attributes: true, attributeFilter: ['hidden'] });
+})();
+
 /** Drop whatever the drag left inline, so the next sheet opens clean. */
 function resetPanel() {
   const p = $('.sheet-panel');
@@ -425,6 +474,21 @@ async function persist(session) {
   await db.saveSession(session);
 }
 
+/** Planks, hangs, wall-sits: logged in seconds rather than reps. */
+const isTimed = (id) => !!(state.byId.get(id) || {}).isTimed;
+
+/** The loading select's value for an exercise, and back again. */
+const loadingOf = (ex) => (ex.isTimed ? 'time' : ex.isBodyweight ? 'yes' : 'no');
+function applyLoading(ex, v) {
+  ex.isBodyweight = v !== 'no';
+  if (v === 'time') ex.isTimed = true;
+  else delete ex.isTimed;
+}
+function loadingOptionsHtml(current) {
+  return [['no', 'exercises.weighted'], ['yes', 'exercises.bodyweightOption'], ['time', 'exercises.timedOption']]
+    .map(([v, k]) => `<option value="${v}" ${current === v ? 'selected' : ''}>${esc(t(k))}</option>`).join('');
+}
+
 function exName(id) {
   const e = state.byId.get(id);
   return e ? e.name : t('exercise.removed');
@@ -492,6 +556,7 @@ async function render() {
       <a class="btn" href="#/log">${esc(t('nav.goToLog'))}</a></div>`;
   }
   renderedKey = key;
+  tickWatch();
   // After the await, so the new markup is in place; a taller offset than the
   // fresh content simply clamps.
   view.scrollTop = keepScroll;
@@ -503,7 +568,38 @@ async function render() {
   // The info button explains whatever is on screen, so its label moves too.
   const info = $('#info-btn');
   if (info) info.setAttribute('aria-label', t('nav.about', { title: infoFor(tab).title }));
+  // Starting, finishing or discarding a session all end in a render.
+  syncWakeLock();
 }
+
+/* ------------------------------------------------------------- wake lock
+
+   Settings → Appearance → Keep screen on. The browser drops the lock by
+   itself whenever the page is hidden, so it is asked for again each time the
+   app comes back on screen, and after every render — which is where a session
+   starts or ends. Where the API is missing (iOS before 16.4) this does nothing. */
+
+let wakeLock = null;
+
+async function syncWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  const mode = state.settings.keepAwake;
+  const want = document.visibilityState === 'visible'
+    && (mode === 'always' || (mode === 'session' && !!activeSession()));
+  if (want && !wakeLock) {
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch (err) {
+      wakeLock = null;   // low battery mode, or no user gesture yet — try again later
+    }
+  } else if (!want && wakeLock) {
+    const l = wakeLock;
+    wakeLock = null;
+    try { await l.release(); } catch { /* already gone */ }
+  }
+}
+document.addEventListener('visibilitychange', syncWakeLock);
 
 window.addEventListener('hashchange', render);
 
@@ -573,7 +669,7 @@ function viewLog() {
     <h2 class="h-big">${esc(S.fmtDate(session.date, { weekday: 'long', day: 'numeric', month: 'short' }))}</h2>
     <p class="sub" data-live-summary>${esc(summaryLine(session))} · <span data-elapsed>${elapsed(session)}</span></p>
     <div style="height:16px"></div>
-    <div data-entries>${(session.entries || []).map((e, i) => entryHtml(session, e, i)).join('')}</div>
+    <div data-entries>${entriesHtml(session)}</div>
     <button class="btn btn-block" data-act="pick-exercise">${esc(t('log.addExercise'))}</button>
     ${saveRoutineBtnHtml(session)}
     <div class="field" style="margin-top:20px">
@@ -582,6 +678,11 @@ function viewLog() {
     </div>
     <button class="btn btn-primary btn-block btn-lg" data-act="finish">${esc(t('log.finishSession'))}</button>
     <button class="btn btn-quiet btn-block btn-sm" style="margin-top:8px" data-act="discard">${esc(t('log.discardSession'))}</button>`;
+}
+
+function entriesHtml(session) {
+  const runs = supersetRuns(session.entries);
+  return (session.entries || []).map((e, i) => entryHtml(session, e, i, runs[i])).join('');
 }
 
 /** Sits under "+ Add exercise": this list of exercises *is* the routine. */
@@ -657,7 +758,7 @@ function sessionRowHtml(s) {
 function ghostHtml(session, entry) {
   const last = S.lastPerformance(state.sessions, entry.exerciseId, session.id);
   if (!last) return `<div class="ghost">${esc(t('log.ghostFirst'))}</div>`;
-  const w = last.weight > 0
+  const w = isTimed(entry.exerciseId) ? fmtSeconds(last.duration) : last.weight > 0
     ? `${S.fmtNum(last.weight)} ${unit()} × ${last.reps}`
     : t('count.reps', { n: last.reps });
   return `<div class="ghost">${t('log.ghostLast', {
@@ -705,7 +806,8 @@ function boostState(session, entry) {
   const series = exHistory(entry.exerciseId, session.id);
   if (!series.length) return null;
   const v = nextSetValues(session, entry);
-  const metricId = S.seriesIsBodyweight(series) ? 'reps' : state.settings.boostMetric;
+  const metricId = isTimed(entry.exerciseId) ? 'time'
+    : S.seriesIsBodyweight(series) ? 'reps' : state.settings.boostMetric;
   const b = S.boostTarget(series, S.countedSets(entry), {
     metricId, weight: v.weight, reps: v.reps, step: state.settings.weightStep,
   });
@@ -718,6 +820,7 @@ function boostValue(b, n) {
   const m = b.metric.id;
   if (m === 'volume') return S.fmtVolume(n, unit());
   if (m === 'reps') return t('count.reps', { n: S.fmtNum(n, 0) });
+  if (m === 'time') return fmtSeconds(n);
   return `${S.fmtNum(n, m === 'e1rm' ? 1 : 0)} ${unit()}`;
 }
 
@@ -735,6 +838,7 @@ function boostHeadline(b) {
   }
   if (m === 'weight') return b.weight != null ? { v: S.fmtNum(b.weight), small: unit() } : null;
   if (m === 'reps') return b.reps != null ? { v: String(b.reps), small: t('metric.reps.short') } : null;
+  if (m === 'time') return b.reps != null ? { v: fmtSeconds(b.reps), small: '' } : null;
   return b.sets != null
     ? { v: String(b.sets),
         small: t(b.sets === 1 ? 'boost.setOf' : 'boost.setsOf', { reps: b.atReps }) } : null;
@@ -755,6 +859,7 @@ function boostWays(b) {
   }
   if (m === 'weight') return b.weight != null ? t('boost.tryWeight', { weight: S.fmtNum(b.weight) }) : '';
   if (m === 'reps') return b.reps != null ? t('boost.tryReps', { reps: b.reps }) : '';
+  if (m === 'time') return b.reps != null ? t('boost.tryTime', { time: fmtSeconds(b.reps) }) : '';
   return b.sets != null ? plural('boost.moreSets', b.sets, { reps: b.atReps }) : '';
 }
 
@@ -804,6 +909,7 @@ function celebrate(b, setEl) {
 function setRowHtml(entry, set, si) {
   const ex = state.byId.get(entry.exerciseId) || {};
   const bw = ex.isBodyweight;
+  if (ex.isTimed) return timedSetRowHtml(set, si);
   return `<div class="set${set.done ? ' is-done' : ''}${set.isWarmup ? ' is-warmup' : ''}" data-set="${si}">
     <span class="num">${set.isWarmup ? esc(t('set.warmupShort')) : si + 1}</span>
     ${bw && !set.weight ? `<span class="unit-tag" style="text-align:center">${esc(t('word.bodyweight'))}</span>` : `
@@ -825,6 +931,23 @@ function setRowHtml(entry, set, si) {
   </div>`;
 }
 
+/** A set of a timed exercise: a stopwatch where the weight would be, seconds where the reps would be. */
+function timedSetRowHtml(set, si) {
+  return `<div class="set${set.done ? ' is-done' : ''}${set.isWarmup ? ' is-warmup' : ''}" data-set="${si}">
+    <span class="num">${set.isWarmup ? esc(t('set.warmupShort')) : si + 1}</span>
+    <button class="btn btn-sm watch" data-act="watch" aria-label="${esc(t('set.stopwatch'))}">${esc(t('set.watchStart'))}</button>
+    <div class="stepper">
+      <button class="step" data-act="step" data-f="duration" data-d="-1" aria-label="${esc(t('set.lessTime'))}">−</button>
+      <input class="val" data-f="duration" inputmode="numeric" enterkeyhint="done"
+             value="${Math.round(set.duration || 0)}" aria-label="${esc(t('set.secondsAria'))}">
+      <button class="step" data-act="step" data-f="duration" data-d="1" aria-label="${esc(t('set.moreTime'))}">+</button>
+    </div>
+    <button class="set-done" data-act="done" aria-pressed="${set.done ? 'true' : 'false'}" aria-label="${esc(t('set.markDone'))}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+    </button>
+  </div>`;
+}
+
 /** The card title. Tappable when the exercise still exists — it jumps
     straight to that exercise's charts on Progress. */
 function entryTitleHtml(entry) {
@@ -839,26 +962,93 @@ function entryTitleHtml(entry) {
 }
 
 /** Column labels over the steppers, so a weight box never looks like a rep box. */
-function setHeadHtml() {
+function setHeadHtml(timed = false) {
   return `<div class="set-head" aria-hidden="true">
     <span></span>
-    <span>${esc(unit().toUpperCase())}</span>
-    <span>${esc(t('word.reps'))}</span>
+    <span>${esc(timed ? t('set.watchHead') : unit().toUpperCase())}</span>
+    <span>${esc(timed ? t('set.secondsHead') : t('word.reps'))}</span>
     <span></span>
   </div>`;
 }
 
-function entryHtml(session, entry, ei) {
-  return `<section class="card" data-entry="${ei}">
+/* ------------------------------------------------------------ supersets
+
+   A superset is a run of neighbouring exercises carrying the same `group` id —
+   on session entries and on routine items alike. Only runs count: move one
+   member away, or remove its partner, and a lone group id simply means
+   nothing, so no edit can leave a superset half-broken. */
+
+/** Per item: null, or { label: 'A', first, last } for members of a run of 2+. */
+function supersetRuns(list) {
+  const out = (list || []).map(() => null);
+  let letter = 0;
+  for (let i = 0; i < out.length;) {
+    const g = list[i] && list[i].group;
+    let j = i + 1;
+    while (g && j < list.length && list[j] && list[j].group === g) j++;
+    if (g && j - i >= 2) {
+      const label = String.fromCharCode(65 + (letter++ % 26));
+      for (let k = i; k < j; k++) out[k] = { label, first: k === i, last: k === j - 1 };
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** Join item i with the one after it, merging the follower's run if it has one. */
+function linkWithNext(list, i) {
+  const a = list[i], b = list[i + 1];
+  if (!a || !b) return;
+  const g = a.group || uid('ss');
+  const old = b.group;
+  a.group = g;
+  b.group = g;
+  if (old) for (let k = i + 2; k < list.length && list[k].group === old; k++) list[k].group = g;
+}
+
+/** Take item i out of its superset. If that splits a run in two, the tail gets a new id. */
+function unlink(list, i) {
+  const g = list[i] && list[i].group;
+  if (!g) return;
+  delete list[i].group;
+  if (list[i + 1] && list[i + 1].group === g && list[i - 1] && list[i - 1].group === g) {
+    const ng = uid('ss');
+    for (let k = i + 1; k < list.length && list[k].group === g; k++) list[k].group = ng;
+  }
+}
+
+/** The two superset rows of a ••• menu: join the next one, or leave. */
+function supersetMenuRows(list, i, nextName) {
+  const run = supersetRuns(list)[i];
+  const rows = [];
+  if (i < list.length - 1 && !(run && !run.last)) {
+    rows.push(`<button class="row" data-x="ss-link"><span class="grow"><span class="t">${esc(t('superset.link'))}</span>
+      <span class="s">${esc(t('superset.linkSub', { name: nextName }))}</span></span></button>`);
+  }
+  if (run) {
+    rows.push(`<button class="row" data-x="ss-unlink"><span class="grow"><span class="t">${esc(t('superset.unlink'))}</span>
+      <span class="s">${esc(t('superset.unlinkSub', { label: run.label }))}</span></span></button>`);
+  }
+  return rows.join('');
+}
+
+function supersetTagHtml(run) {
+  return run ? `<span class="ss-tag">${esc(t('superset.tag', { label: run.label }))}</span>` : '';
+}
+
+function entryHtml(session, entry, ei, run = supersetRuns(session.entries)[ei]) {
+  const ss = run ? ` is-ss${run.first ? ' ss-first' : ''}${run.last ? ' ss-last' : ''}` : '';
+  return `<section class="card${ss}" data-entry="${ei}">
     <div class="card-head">
       <div style="min-width:0">
+        ${supersetTagHtml(run)}
         ${entryTitleHtml(entry)}
         ${ghostHtml(session, entry)}
         ${boostHtml(session, entry)}
       </div>
       <button class="btn btn-sm btn-quiet" data-act="entry-menu" aria-label="${esc(t('log.exerciseOptions'))}">•••</button>
     </div>
-    ${entry.sets.length ? setHeadHtml() : ''}
+    ${entry.sets.length ? setHeadHtml(isTimed(entry.exerciseId)) : ''}
     <div class="sets">${entry.sets.map((s, i) => setRowHtml(entry, s, i)).join('')}</div>
     <div class="set-foot">
       <button class="btn btn-sm" data-act="add-set" style="flex:1">${esc(t('log.addSet'))}</button>
@@ -930,6 +1120,7 @@ async function startRoutine(routineId) {
     let entry = session.entries.find((e) => e.exerciseId === it.exerciseId);
     if (!entry) {
       entry = { exerciseId: it.exerciseId, sets: [] };
+      if (it.group) entry.group = it.group;
       session.entries.push(entry);
     }
     // Each set prefills from the one before it, exactly as tapping "+ Set" would.
@@ -952,12 +1143,13 @@ async function startRoutine(routineId) {
 function nextSetValues(session, entry) {
   if (entry.sets.length) {
     const p = entry.sets[entry.sets.length - 1];
-    return { weight: p.weight, reps: p.reps };
+    return { weight: p.weight, reps: p.reps, duration: p.duration || 0 };
   }
   const last = S.lastPerformance(state.sessions, entry.exerciseId, session.id);
-  if (last) return { weight: last.weight, reps: last.reps };
+  if (last) return { weight: last.weight, reps: last.reps, duration: last.duration || 0 };
   const ex = state.byId.get(entry.exerciseId);
-  return { weight: ex && ex.isBodyweight ? 0 : 20, reps: 8 };
+  if (ex && ex.isTimed) return { weight: 0, reps: 0, duration: 30 };
+  return { weight: ex && ex.isBodyweight ? 0 : 20, reps: 8, duration: 0 };
 }
 
 function makeSet(session, entry, isWarmup = false) {
@@ -965,6 +1157,7 @@ function makeSet(session, entry, isWarmup = false) {
   return {
     weight: isWarmup ? Math.round((v.weight * 0.5) / 2.5) * 2.5 : v.weight,
     reps: v.reps,
+    ...(isTimed(entry.exerciseId) ? { duration: isWarmup ? Math.round(v.duration / 2) : v.duration } : {}),
     rpe: null,
     isWarmup,
     done: false,
@@ -1039,25 +1232,69 @@ function pickExercise(onPick) {
   });
 }
 
+/* ------------------------------------------------- muscle-group dropdown */
+
+const NEW_GROUP = '__new__';
+
+/** Every group already in use, alphabetically — the dropdown's options. */
+function knownGroups() {
+  const uncat = t('exercise.uncategorised');
+  const set = new Set();
+  for (const e of state.exercises) {
+    const g = (e.muscleGroup || '').trim();
+    if (g && g !== uncat) set.add(g);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+/** A <select> of existing groups, plus "New group…", which reveals a text box. */
+function groupFieldHtml(id, current = '') {
+  const cur = (current || '').trim();
+  const uncat = t('exercise.uncategorised');
+  const groups = knownGroups();
+  if (cur && cur !== uncat && !groups.includes(cur)) groups.push(cur);
+  const isUncat = !cur || cur === uncat;
+  return `<div class="field"><label for="${id}">${esc(t('exercises.group'))}</label>
+      <select class="input" id="${id}">
+        <option value="" ${isUncat ? 'selected' : ''}>${esc(uncat)}</option>
+        ${groups.map((g) => `<option value="${esc(g)}" ${g === cur ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+        <option value="${NEW_GROUP}">${esc(t('exercises.newGroup'))}</option>
+      </select>
+      <input class="input" id="${id}-new" hidden style="margin-top:8px" autocapitalize="words" autocomplete="off"
+        placeholder="${esc(t('exercises.groupPlaceholder'))}"></div>`;
+}
+
+function wireGroupField(root, id) {
+  const sel = $(`#${id}`, root);
+  const txt = $(`#${id}-new`, root);
+  sel.addEventListener('change', () => {
+    txt.hidden = sel.value !== NEW_GROUP;
+    if (!txt.hidden) txt.focus();
+  });
+}
+
+function readGroupField(root, id) {
+  const sel = $(`#${id}`, root);
+  const v = sel.value === NEW_GROUP ? $(`#${id}-new`, root).value.trim() : sel.value;
+  return v || t('exercise.uncategorised');
+}
+
 /** Name, muscle group and loading — then saved, and handed to `onCreated`. */
 function createExerciseSheet(name, onCreated) {
   openSheet(`
     <h2>${esc(t('exercises.newTitle'))}</h2>
     <div class="field"><label for="n-name">${esc(t('exercises.name'))}</label>
       <input class="input" id="n-name" value="${esc(name)}" autocapitalize="words" autocomplete="off"></div>
-    <div class="field"><label for="n-group">${esc(t('exercises.group'))}</label>
-      <input class="input" id="n-group" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words" autocomplete="off"></div>
+    ${groupFieldHtml('n-group')}
     <div class="field"><label for="n-bw">${esc(t('exercises.loading'))}</label>
-      <select class="input" id="n-bw">
-        <option value="no" selected>${esc(t('exercises.weighted'))}</option>
-        <option value="yes">${esc(t('exercises.bodyweightOption'))}</option>
-      </select></div>
+      <select class="input" id="n-bw">${loadingOptionsHtml('no')}</select></div>
     <div class="btn-row" style="margin-top:16px">
       <button class="btn" data-close>${esc(t('action.cancel'))}</button>
       <button class="btn btn-primary" data-x="create">${esc(t('exercises.create'))}</button>
     </div>`, (root) => {
     const nameEl = $('#n-name', root);
-    if (!name) nameEl.focus();
+    wireGroupField(root, 'n-group');
+    if (!name) setTimeout(() => nameEl.focus(), 60);
     root.addEventListener('click', async (e) => {
       if (!e.target.closest('[data-x="create"]')) return;
       const nm = nameEl.value.trim();
@@ -1065,10 +1302,10 @@ function createExerciseSheet(name, onCreated) {
       const ex = {
         id: uid('ex'),
         name: nm,
-        muscleGroup: $('#n-group', root).value.trim() || t('exercise.uncategorised'),
+        muscleGroup: readGroupField(root, 'n-group'),
         unit: unit(),
-        isBodyweight: $('#n-bw', root).value === 'yes',
       };
+      applyLoading(ex, $('#n-bw', root).value);
       await db.saveExercise(ex);
       state.exercises.push(ex);
       state.byId.set(ex.id, ex);
@@ -1108,7 +1345,7 @@ function viewSession(id) {
     <h2 class="h-big">${esc(S.fmtDate(session.date, { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
     <p class="sub">${esc(summaryLine(session))}</p>
     <div style="height:16px"></div>
-    <div data-entries>${(session.entries || []).map((e, i) => entryHtml(session, e, i)).join('')}</div>
+    <div data-entries>${entriesHtml(session)}</div>
     <button class="btn btn-block" data-act="pick-exercise">${esc(t('log.addExercise'))}</button>
     ${saveRoutineBtnHtml(session)}
     <div class="field" style="margin-top:20px">
@@ -1270,9 +1507,9 @@ function volumeTrend(full, series) {
  * aims at the all-time best rather than at last session, and it also reports
  * how long the number has stood and whether the exercise is climbing.
  */
-function progressBoost(full, bodyweight) {
+function progressBoost(full, bodyweight, timed = false) {
   if (S.boostMetric(state.settings.boostMetric).id === 'off' || !full.length) return null;
-  const metricId = bodyweight ? 'reps' : state.settings.boostMetric;
+  const metricId = timed ? 'time' : bodyweight ? 'reps' : state.settings.boostMetric;
   const recent = full[full.length - 1];
   const at = recent.topWeight;
   const b = S.boostTarget(full, [], {
@@ -1303,10 +1540,12 @@ function renderExerciseProgress(root) {
   const ex = state.byId.get(state.progressEx);
   const full = S.exerciseSeries(state.sessions, ex.id);
   const series = S.filterWindow(full, state.progressWindow);
-  const bodyweight = S.seriesIsBodyweight(full);
+  const timed = !!ex.isTimed;
+  const bodyweight = timed || S.seriesIsBodyweight(full);
   const pr = S.personalRecords(full);
   const trend = volumeTrend(full, series);
-  const boost = progressBoost(full, bodyweight);
+  const boost = progressBoost(full, bodyweight, timed);
+  const longest = full.reduce((m, p) => (p.duration > (m ? m.duration : 0) ? p : m), null);
   const boostHead = boost ? boostHeadline(boost) : null;
 
   root.innerHTML = `
@@ -1322,9 +1561,9 @@ function renderExerciseProgress(root) {
       <p>${esc(t('progress.notTrainedBody', { name: ex.name }))}</p></div>` : `
 
     <div class="card chart-card">
-      <div class="chart-head"><p class="eyebrow">${esc(bodyweight
+      <div class="chart-head"><p class="eyebrow">${esc(timed ? t('progress.longestHold') : bodyweight
         ? t('progress.bestSetReps') : t('metric.e1rm.label'))}</p>
-        <span class="note">${esc(bodyweight ? t('progress.repsAxis') : t('progress.epley'))}</span></div>
+        <span class="note">${esc(timed ? t('progress.secondsAxis') : bodyweight ? t('progress.repsAxis') : t('progress.epley'))}</span></div>
       <div class="chart-wrap" id="c-1rm"></div>
     </div>
 
@@ -1334,7 +1573,7 @@ function renderExerciseProgress(root) {
       <div class="chart-wrap" id="c-sets"></div>
     </div>`}
 
-    <div class="card chart-card">
+    ${timed ? '' : `<div class="card chart-card">
       <div class="chart-head"><p class="eyebrow">${esc(t('progress.volumePerSession'))}</p>
         <span class="note">${esc(trend
           ? (trend.ready
@@ -1342,7 +1581,7 @@ function renderExerciseProgress(root) {
             : t('progress.trendNeeds', { label: trend.label, n: trend.period }))
           : t('progress.warmupsExcluded'))}</span></div>
       <div class="chart-wrap" id="c-svol"></div>
-    </div>
+    </div>`}
 
     ${bodyweight ? '' : `<div class="card chart-card">
       <div class="chart-head"><p class="eyebrow">${esc(t('progress.topSetWeight'))}</p><span class="note">${esc(unit().toUpperCase())}</span></div>
@@ -1361,7 +1600,15 @@ function renderExerciseProgress(root) {
       ].filter(Boolean).join(' · '))}</span>
     </div>`}
 
-    <h3 class="h-sec">${esc(t('progress.records'))}</h3>
+    ${timed ? `<h3 class="h-sec">${esc(t('progress.records'))}</h3>
+    <div class="stat-grid" style="margin-bottom:10px">
+      <div class="stat accent"><span class="k">${esc(t('progress.longestHold'))}</span>
+        <span class="v">${longest ? esc(fmtSeconds(longest.duration)) : '—'}</span>
+        <span class="m">${longest ? esc(S.fmtDate(longest.date)) : esc(t('word.noData'))}</span></div>
+      <div class="stat"><span class="k">${esc(t('progress.sessionsShort'))}</span>
+        <span class="v">${pr.sessions}</span>
+        <span class="m">${esc(plural('count.sets', pr.totalSets))}</span></div>
+    </div>` : `<h3 class="h-sec">${esc(t('progress.records'))}</h3>
     <div class="stat-grid" style="margin-bottom:10px">
       <div class="stat accent"><span class="k">${esc(t('progress.bestE1rm'))}</span>
         <span class="v">${pr.e1rm ? S.fmtNum(pr.e1rm.value, 1) : '—'}<small>${esc(unit())}</small></span>
@@ -1377,7 +1624,7 @@ function renderExerciseProgress(root) {
         return `<div class="pr"><div class="k">${esc(t('progress.repsPlus', { n: target }))}</div>
           <div class="v" style="${p ? '' : 'color:var(--dim)'}">${p ? S.fmtNum(p.value) : '—'}</div></div>`;
       }).join('')}
-    </div>
+    </div>`}
     <p class="meta">${esc(t('progress.setsLogged', {
       sessions: pr.sessions, sets: pr.totalSets }))}</p>`}`;
 
@@ -1393,10 +1640,10 @@ function renderExerciseProgress(root) {
   lineChart($('#c-1rm'),
     series.map((p) => ({
       x: p.ts,
-      y: bodyweight ? p.sets.reduce((m, s) => Math.max(m, s.reps), 0) : p.e1rm,
+      y: timed ? p.duration : bodyweight ? p.sets.reduce((m, s) => Math.max(m, s.reps), 0) : p.e1rm,
       label: label(p), xlab: label(p),
     })),
-    { format: (v) => (bodyweight
+    { format: (v) => (timed ? fmtSeconds(v) : bodyweight
       ? t('count.reps', { n: S.fmtNum(v, 0) }) : `${S.fmtNum(v, 1)} ${unit()}`),
       tickFormat: (v) => S.fmtNum(v, 0), empty, sync });
 
@@ -1407,7 +1654,7 @@ function renderExerciseProgress(root) {
         weightFormat: (v) => S.fmtNum(v, 1), repFormat: (v) => String(Math.round(v)), empty, sync });
   }
 
-  barChart($('#c-svol'),
+  if (!timed) barChart($('#c-svol'),
     series.map((p) => ({ x: p.ts, label: label(p), value: Math.round(p.volume), sub: label(p) })),
     { format: (v) => S.fmtVolume(v, unit()), height: 140, valueLabel: t('word.total'),
       overlay: trend && trend.ready ? { values: trend.values, label: trend.label } : null,
@@ -1690,6 +1937,15 @@ async function viewSettings() {
         <p class="meta" style="text-align:left;padding:6px 0 0">
           ${esc(t('settings.languageNote', { code: t('lang.otherShort') }))}</p>
       </div>
+      <div class="field">
+        <label for="p-awake">${esc(t('settings.keepAwake'))}</label>
+        <select class="input" id="p-awake" data-pref="keepAwake">
+          ${db.KEEP_AWAKE.map((id) => `<option value="${id}"
+            ${state.settings.keepAwake === id ? 'selected' : ''}>${esc(t(`settings.keepAwake.${id}`))}</option>`).join('')}
+        </select>
+        <p class="meta" style="text-align:left;padding:6px 0 0">
+          ${esc(t('wakeLock' in navigator ? 'settings.keepAwakeNote' : 'settings.keepAwakeUnsupported'))}</p>
+      </div>
       <div class="field" style="margin-bottom:0">
         <label for="p-textsize">${esc(t('settings.textSize'))}</label>
         <select class="input" id="p-textsize" data-pref="textSize">
@@ -1738,7 +1994,7 @@ async function viewSettings() {
       <div class="field" style="margin-bottom:0">
         <label for="p-boost">${esc(t('settings.boostMetric'))}</label>
         <select class="input" id="p-boost" data-pref="boostMetric">
-          ${S.BOOST_METRICS.map((m) => `<option value="${m.id}"
+          ${S.BOOST_METRICS.filter((m) => m.id !== 'time').map((m) => `<option value="${m.id}"
             ${boost.id === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
         </select>
         <p class="meta" style="text-align:left;padding:6px 0 0">${esc(boostNote(boost.id))}</p>
@@ -1817,7 +2073,7 @@ function viewExercises() {
       <button class="row" data-act="edit-exercise" data-id="${esc(e.id)}">
         <span class="grow"><span class="t">${esc(e.name)}</span>
           <span class="s">${esc(e.muscleGroup || t('exercise.uncategorised'))}${
-            e.isBodyweight ? ` · ${esc(t('word.bodyweight'))}` : ''}</span></span>
+            e.isTimed ? ` · ${esc(t('word.timed'))}` : e.isBodyweight ? ` · ${esc(t('word.bodyweight'))}` : ''}</span></span>
         <span class="r">${counts.get(e.id) || 0}<em>${esc(t('exercises.sessShort'))}</em></span>
       </button>`).join('') || `<div class="empty" style="padding:26px"><p style="margin:0">${esc(t('exercises.none'))}</p></div>`}</div>`;
 }
@@ -1829,26 +2085,23 @@ function editExerciseSheet(id) {
     <h2>${esc(t('exercises.editTitle'))}</h2>
     <div class="field"><label for="e-name">${esc(t('exercises.name'))}</label>
       <input class="input" id="e-name" value="${esc(ex.name)}" autocapitalize="words"></div>
-    <div class="field"><label for="e-group">${esc(t('exercises.group'))}</label>
-      <input class="input" id="e-group" value="${esc(ex.muscleGroup || '')}" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words"></div>
+    ${groupFieldHtml('e-group', ex.muscleGroup)}
     <div class="field"><label for="e-bw">${esc(t('exercises.loading'))}</label>
-      <select class="input" id="e-bw">
-        <option value="no" ${ex.isBodyweight ? '' : 'selected'}>${esc(t('exercises.weighted'))}</option>
-        <option value="yes" ${ex.isBodyweight ? 'selected' : ''}>${esc(t('exercises.bodyweightOption'))}</option>
-      </select></div>
+      <select class="input" id="e-bw">${loadingOptionsHtml(loadingOf(ex))}</select></div>
     <div class="btn-row" style="margin-top:16px">
       <button class="btn" data-close>${esc(t('action.cancel'))}</button>
       <button class="btn btn-primary" data-x="save">${esc(t('action.save'))}</button>
     </div>
     <button class="btn btn-danger btn-block btn-sm" style="margin-top:10px" data-x="del">${esc(t('exercises.delete'))}</button>`,
   (root) => {
+    wireGroupField(root, 'e-group');
     root.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       if (b.dataset.x === 'save') {
         ex.name = $('#e-name', root).value.trim() || ex.name;
-        ex.muscleGroup = $('#e-group', root).value.trim() || t('exercise.uncategorised');
-        ex.isBodyweight = $('#e-bw', root).value === 'yes';
+        ex.muscleGroup = readGroupField(root, 'e-group');
+        applyLoading(ex, $('#e-bw', root).value);
         await db.saveExercise(ex);
         closeSheet();
         await reload();
@@ -1865,7 +2118,11 @@ function editExerciseSheet(id) {
         await db.deleteExercise(ex.id);
         await reload();
         render();
-        toast(t('exercises.deleted'));
+        offerUndo(t('exercises.deleted'), async () => {
+          await db.saveExercise(ex);
+          await reload();
+          render();
+        });
       }
     });
   });
@@ -1936,10 +2193,10 @@ function viewRoutine(id) {
       ? ` · ${esc(plural('routine.skipped', missing))}` : ''}</p>
     <div style="height:14px"></div>
 
-    ${items.length ? `<div class="rt-list">${items.map((it, i) => {
+    ${items.length ? `<div class="rt-list">${(() => { const runs = supersetRuns(items); return items.map((it, i) => {
       const ex = state.byId.get(it.exerciseId);
-      return `<div class="rt-item" data-i="${i}">
-        <span class="rt-name${ex ? '' : ' is-gone'}">${esc(ex ? ex.name : t('exercise.removed'))}</span>
+      return `<div class="rt-item${runs[i] ? ' is-ss' : ''}" data-i="${i}">
+        <span class="rt-name${ex ? '' : ' is-gone'}">${supersetTagHtml(runs[i])}${esc(ex ? ex.name : t('exercise.removed'))}</span>
         <span class="rt-sets">
           <button class="step" data-act="routine-sets" data-d="-1" aria-label="${esc(t('routine.fewerSets'))}">−</button>
           <span class="rt-n">${setCountOf(it)}<em>${esc(t('routine.setsShort'))}</em></span>
@@ -1947,7 +2204,7 @@ function viewRoutine(id) {
         </span>
         <button class="btn btn-sm btn-quiet" data-act="routine-item-menu" aria-label="${esc(t('action.options'))}">•••</button>
       </div>`;
-    }).join('')}</div>` : `<div class="empty" style="padding:26px 10px">
+    }).join(''); })()}</div>` : `<div class="empty" style="padding:26px 10px">
       <p style="margin:0">${esc(t('routine.empty'))}</p></div>`}
 
     <button class="btn btn-block" data-act="routine-add">${esc(t('routine.addExercise'))}</button>
@@ -1976,6 +2233,7 @@ function routineItemMenu(r, i) {
     <div class="rows" style="margin-top:14px">
       <button class="row" data-x="up"><span class="grow"><span class="t">${esc(t('routine.moveUp'))}</span></span></button>
       <button class="row" data-x="down"><span class="grow"><span class="t">${esc(t('routine.moveDown'))}</span></span></button>
+      ${supersetMenuRows(r.items, i, r.items[i + 1] ? exName(r.items[i + 1].exerciseId) : '')}
       <button class="row" data-x="rm"><span class="grow"><span class="t" style="color:var(--danger)">${esc(t('routine.removeItem'))}</span>
         <span class="s">${esc(t('routine.removeItemSub'))}</span></span></button>
     </div>`, (root) => {
@@ -1983,12 +2241,22 @@ function routineItemMenu(r, i) {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       const list = r.items;
+      const before = b.dataset.x === 'rm' ? list.slice() : null;
       if (b.dataset.x === 'up' && i > 0) list.splice(i - 1, 0, list.splice(i, 1)[0]);
       if (b.dataset.x === 'down' && i < list.length - 1) list.splice(i + 1, 0, list.splice(i, 1)[0]);
+      if (b.dataset.x === 'ss-link') linkWithNext(list, i);
+      if (b.dataset.x === 'ss-unlink') unlink(list, i);
       if (b.dataset.x === 'rm') list.splice(i, 1);
       await saveRoutine(r);
       closeSheet();
       render();
+      if (before) {
+        offerUndo(t('undo.exerciseRemoved', { name: ex ? ex.name : t('exercise.removed') }), async () => {
+          r.items = before;
+          await saveRoutine(r);
+          render();
+        });
+      }
     });
   });
 }
@@ -2001,6 +2269,7 @@ async function saveSessionAsRoutine(session) {
       exerciseId: e.exerciseId,
       // Warmups are per-day, not part of the plan.
       sets: Math.max(1, e.sets.filter((s) => !s.isWarmup).length),
+      ...(e.group ? { group: e.group } : {}),
     }));
   if (!items.length) {
     toast(t('routine.nothingToSave'));
@@ -2250,7 +2519,59 @@ function tickRest() {
   if (left > 0) restDone = false;
 }
 
+/* ------------------------------------------------------------ stopwatch
+
+   For timed sets. Like the rest timer it keeps a start timestamp, not a
+   count, so locking the phone mid-plank loses nothing. One runs at a time:
+   starting another stops the first and writes its time. Stopping writes the
+   seconds into the set and ticks it done — which also starts the rest timer. */
+
+const WATCH_KEY = 'flexloop.watch';
+const readWatch = () => { try { return JSON.parse(localStorage.getItem(WATCH_KEY) || 'null'); } catch { return null; } };
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+function watchRow(w) {
+  if (!w || location.hash !== '#/log' && location.hash !== `#/session/${w.sid}`) return null;
+  return $(`[data-entry="${w.ei}"] [data-set="${w.si}"]`);
+}
+
+async function toggleWatch(c) {
+  const w = readWatch();
+  const same = w && w.sid === c.session.id && w.ei === c.ei && w.si === c.si;
+  if (w) await stopWatch(w);
+  if (same) return;
+  localStorage.setItem(WATCH_KEY, JSON.stringify({ sid: c.session.id, ei: c.ei, si: c.si, start: Date.now() }));
+  tickWatch();
+}
+
+async function stopWatch(w) {
+  localStorage.removeItem(WATCH_KEY);
+  const session = sessionById(w.sid);
+  const entry = session && session.entries[w.ei];
+  const set = entry && entry.sets[w.si];
+  const row = watchRow(w);
+  if (row) {
+    const b = $('.watch', row);
+    if (b) { b.textContent = t('set.watchStart'); b.classList.remove('is-running'); }
+  }
+  if (!set) return;
+  set.duration = Math.max(1, Math.round((Date.now() - w.start) / 1000));
+  if (row) { const input = $('.val[data-f="duration"]', row); if (input) input.value = String(set.duration); }
+  if (!set.done && row) { $('[data-act="done"]', row).click(); return; }   // persists, celebrates, rests
+  await persist(session);
+}
+
+function tickWatch() {
+  const w = readWatch();
+  const row = watchRow(w);
+  if (!row) return;
+  const secs = Math.floor((Date.now() - w.start) / 1000);
+  const b = $('.watch', row);
+  if (b) { b.textContent = `■ ${clock(secs)}`; b.classList.add('is-running'); }
+}
+
 setInterval(() => {
+  tickWatch();
   tickRest();
   const el = $('[data-elapsed]');
   const s = activeSession();
@@ -2340,7 +2661,7 @@ document.addEventListener('click', async (e) => {
       const list = $('.sets', c.entryEl);
       if (!list) { render(); break; }
       const si = c.entry.sets.length - 1;
-      if (wasEmpty) list.insertAdjacentHTML('beforebegin', setHeadHtml());
+      if (wasEmpty) list.insertAdjacentHTML('beforebegin', setHeadHtml(isTimed(c.entry.exerciseId)));
       list.insertAdjacentHTML('beforeend', setRowHtml(c.entry, c.entry.sets[si], si));
       patchSummary(c.session);
       patchBoost(c.session, c.entry, c.entryEl);
@@ -2351,7 +2672,8 @@ document.addEventListener('click', async (e) => {
       if (!c.set) return;
       const f = btn.dataset.f;
       const dir = Number(btn.dataset.d);
-      const stepSize = f === 'weight' ? Number(state.settings.weightStep) || 2.5 : Number(state.settings.repStep) || 1;
+      const stepSize = f === 'weight' ? Number(state.settings.weightStep) || 2.5
+        : f === 'duration' ? 5 : Number(state.settings.repStep) || 1;
       const next = Math.max(0, Math.round(((Number(c.set[f]) || 0) + dir * stepSize) * 100) / 100);
       c.set[f] = next;
       const input = $(`.val[data-f="${f}"]`, c.setEl);
@@ -2376,7 +2698,10 @@ document.addEventListener('click', async (e) => {
       patchBoost(c.session, c.entry, c.entryEl);
       const after = c.set.done ? boostState(c.session, c.entry) : null;
       if (after && after.achieved && before && !before.achieved) celebrate(after, c.setEl);
-      if (c.set.done && state.settings.restTimerAuto && !c.set.isWarmup) {
+      // Inside a superset you go straight on to the next exercise: the rest
+      // comes after the last one of the run.
+      const run = supersetRuns(c.session.entries)[c.ei];
+      if (c.set.done && state.settings.restTimerAuto && !c.set.isWarmup && (!run || run.last)) {
         startRest(state.settings.restTimerSeconds);
       }
       break;
@@ -2384,6 +2709,10 @@ document.addEventListener('click', async (e) => {
 
     case 'entry-menu':
       if (c.entry) entryMenu(c);
+      break;
+
+    case 'watch':
+      if (c.set) await toggleWatch(c);
       break;
 
     case 'finish':
@@ -2402,7 +2731,12 @@ document.addEventListener('click', async (e) => {
       await reload();
       stopRest();
       render();
-      toast(t('session.discarded'));
+      offerUndo(t('session.discarded'), async () => {
+        await db.saveSession(s);
+        await reload();
+        location.hash = '#/log';
+        render();
+      });
       break;
     }
 
@@ -2420,7 +2754,12 @@ document.addEventListener('click', async (e) => {
       await db.deleteSession(s.id);
       await reload();
       location.hash = '#/history';
-      toast(t('session.deleted'));
+      offerUndo(t('session.deleted'), async () => {
+        await db.saveSession(s);
+        await reload();
+        location.hash = `#/session/${s.id}`;
+        render();
+      });
       break;
     }
 
@@ -2510,7 +2849,12 @@ document.addEventListener('click', async (e) => {
       await db.deleteRoutine(r.id);
       state.routines = state.routines.filter((x) => x.id !== r.id);
       location.hash = '#/routines';
-      toast(t('routine.deleted'));
+      offerUndo(t('routine.deleted'), async () => {
+        await db.saveRoutine(r);
+        state.routines = sortRoutines(state.routines.concat([r]));
+        location.hash = `#/routine/${r.id}`;
+        render();
+      });
       break;
     }
 
@@ -2574,6 +2918,10 @@ document.addEventListener('click', async (e) => {
       infoSheet();
       break;
 
+    case 'calendar':
+      calendarSheet();
+      break;
+
     case 'version':
       versionSheet();
       break;
@@ -2592,7 +2940,7 @@ document.addEventListener('click', async (e) => {
       break;
 
     case 'reload-app':
-      location.reload();
+      await reloadApp();
       break;
 
     case 'check-update': {
@@ -2663,7 +3011,7 @@ $('#view').addEventListener('input', (e) => {
     const c = ctx(el);
     if (!c.set) return;
     const raw = el.value.replace(',', '.');
-    const n = el.dataset.f === 'reps' ? parseInt(raw, 10) : parseFloat(raw);
+    const n = el.dataset.f === 'weight' ? parseFloat(raw) : parseInt(raw, 10);
     c.set[el.dataset.f] = isFinite(n) && n >= 0 ? n : 0;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -2686,7 +3034,7 @@ $('#view').addEventListener('change', async (e) => {
   if (el.classList.contains('val')) {
     const c = ctx(el);
     if (!c.set) return;
-    el.value = el.dataset.f === 'weight' ? S.fmtNum(c.set.weight) : String(c.set.reps);
+    el.value = el.dataset.f === 'weight' ? S.fmtNum(c.set.weight) : String(c.set[el.dataset.f] || 0);
     await persist(c.session);
     patchSummary(c.session);
     patchBoost(c.session, c.entry, c.entryEl);
@@ -2714,10 +3062,12 @@ $('#view').addEventListener('change', async (e) => {
     else if (key === 'boostMetric') v = S.boostMetric(v).id;
     else if (key === 'theme') v = THEMES.some((th) => th.id === v) ? v : 'dark';
     else if (key === 'textSize') v = db.cleanTextSize(v);
+    else if (key === 'keepAwake') v = db.KEEP_AWAKE.includes(v) ? v : 'off';
     state.settings[key] = v;
     db.saveSettings(state.settings);
     if (key === 'theme') applyTheme();
     if (key === 'textSize') applyTextSize();
+    if (key === 'keepAwake') syncWakeLock();
     toast(t('settings.prefSaved'));
     // Some of these change what the rest of the screen says: the unit relabels
     // the weight steps, turning the trend off hides its length select, the
@@ -2841,7 +3191,8 @@ function setMenu(c) {
   if (!c.set) return;
   openSheet(`
     <h2>${esc(t('setMenu.title', { n: c.si + 1 }))}</h2>
-    <p class="sub">${esc(exName(c.entry.exerciseId))} · ${S.fmtNum(c.set.weight)} ${esc(unit())} × ${c.set.reps}</p>
+    <p class="sub">${esc(exName(c.entry.exerciseId))} · ${esc(isTimed(c.entry.exerciseId)
+      ? fmtSeconds(c.set.duration) : `${S.fmtNum(c.set.weight)} ${unit()} × ${c.set.reps}`)}</p>
     <div class="rows" style="margin-top:14px">
       <button class="row" data-x="warmup"><span class="grow"><span class="t">${esc(t(c.set.isWarmup ? 'setMenu.makeWorking' : 'setMenu.markWarmup'))}</span>
         <span class="s">${esc(t('setMenu.warmupSub'))}</span></span></button>
@@ -2855,6 +3206,7 @@ function setMenu(c) {
       if (!b) return;
       if (b.dataset.x === 'warmup') c.set.isWarmup = !c.set.isWarmup;
       if (b.dataset.x === 'dup') c.entry.sets.splice(c.si + 1, 0, { ...c.set, done: false });
+      const before = b.dataset.x === 'del' ? snapEntries(c.session) : null;
       if (b.dataset.x === 'del') {
         c.entry.sets.splice(c.si, 1);
         if (!c.entry.sets.length) c.session.entries.splice(c.ei, 1);
@@ -2862,6 +3214,14 @@ function setMenu(c) {
       await persist(c.session);
       closeSheet();
       render();
+      if (before) {
+        const session = c.session;
+        offerUndo(t('undo.setDeleted'), async () => {
+          session.entries = before;
+          await persist(session);
+          render();
+        });
+      }
     });
   });
 }
@@ -2876,6 +3236,10 @@ function entryMenu(c) {
         <span class="s">${esc(t('entryMenu.allDoneSub'))}</span></span></button>
       <button class="row" data-x="up"><span class="grow"><span class="t">${esc(t('routine.moveUp'))}</span></span></button>
       <button class="row" data-x="down"><span class="grow"><span class="t">${esc(t('routine.moveDown'))}</span></span></button>
+      <button class="row" data-x="swap"><span class="grow"><span class="t">${esc(t('entryMenu.replace'))}</span>
+        <span class="s">${esc(t('entryMenu.replaceSub'))}</span></span></button>
+      ${supersetMenuRows(c.session.entries, c.ei,
+        c.session.entries[c.ei + 1] ? exName(c.session.entries[c.ei + 1].exerciseId) : '')}
       <button class="row" data-x="rm"><span class="grow"><span class="t" style="color:var(--danger)">${esc(t('entryMenu.remove'))}</span>
         <span class="s">${esc(t('entryMenu.removeSub'))}</span></span></button>
     </div>`, (root) => {
@@ -2883,14 +3247,59 @@ function entryMenu(c) {
       const b = e.target.closest('[data-x]');
       if (!b) return;
       const es = c.session.entries;
+      if (b.dataset.x === 'swap') {
+        closeSheet();
+        replaceExercise(c.session, c.entry);
+        return;
+      }
+      const before = b.dataset.x === 'rm' ? snapEntries(c.session) : null;
       if (b.dataset.x === 'all') c.entry.sets.forEach((s) => { s.done = true; });
       if (b.dataset.x === 'up' && c.ei > 0) es.splice(c.ei - 1, 0, es.splice(c.ei, 1)[0]);
       if (b.dataset.x === 'down' && c.ei < es.length - 1) es.splice(c.ei + 1, 0, es.splice(c.ei, 1)[0]);
+      if (b.dataset.x === 'ss-link') linkWithNext(es, c.ei);
+      if (b.dataset.x === 'ss-unlink') unlink(es, c.ei);
       if (b.dataset.x === 'rm') es.splice(c.ei, 1);
       await persist(c.session);
       closeSheet();
       render();
+      if (before) {
+        const session = c.session;
+        offerUndo(t('undo.exerciseRemoved', { name: exName(c.entry.exerciseId) }), async () => {
+          session.entries = before;
+          await persist(session);
+          render();
+        });
+      }
     });
+  });
+}
+
+/**
+ * Put another exercise in this card's place — the machine is taken, say. The
+ * sets stay where they are: the ones already done keep what was lifted, the
+ * rest are prefilled afresh from the new exercise's last time. Superset links
+ * stay with the card, since it is the slot in the workout that is linked.
+ */
+function replaceExercise(session, entry) {
+  pickExercise(async (exerciseId) => {
+    if (exerciseId === entry.exerciseId) return;
+    if (session.entries.some((e) => e.exerciseId === exerciseId)) {
+      toast(t('entryMenu.replaceDup', { name: exName(exerciseId) }));
+      return;
+    }
+    const was = exName(entry.exerciseId);
+    entry.exerciseId = exerciseId;
+    const fresh = nextSetValues(session, { exerciseId, sets: [] });
+    for (const set of entry.sets) {
+      if (set.done) continue;
+      set.weight = set.isWarmup ? Math.round((fresh.weight * 0.5) / 2.5) * 2.5 : fresh.weight;
+      set.reps = fresh.reps;
+      if (isTimed(exerciseId)) set.duration = fresh.duration;
+      else delete set.duration;
+    }
+    await persist(session);
+    render();
+    toast(t('entryMenu.replaced', { was, name: exName(exerciseId) }));
   });
 }
 
@@ -2949,7 +3358,8 @@ function sessionVerdicts(session) {
     // No load in the history, or none carried today — which is also the case
     // for an exercise being logged for the first time — leaves reps as the only
     // metric with anything to say. The Log's target line applies the same rule.
-    const metricId = load <= 0 || S.seriesIsBodyweight(series) ? 'reps' : metric.id;
+    const metricId = isTimed(entry.exerciseId) ? 'time'
+      : load <= 0 || S.seriesIsBodyweight(series) ? 'reps' : metric.id;
     const v = S.sessionVerdict(series, sets, metricId, load);
     if (!v.value) continue;
     out.push({ ...v, name: exName(entry.exerciseId), metric: S.boostMetric(metricId) });
@@ -2961,6 +3371,107 @@ function sessionVerdicts(session) {
  * The finish-session read-out. It replaces the old one-line toast: the same
  * summary is at the top, with what each exercise did under it.
  */
+/* ---------------------------------------------------- training calendar
+
+   A month at a time, Monday first. Each day is shaded by how many sets were
+   completed that day, in four steps measured against your busiest day ever —
+   so a month of light sessions reads as light rather than every training day
+   lighting up the same. Tapping a shaded day opens its session. */
+
+let calMonth = null;   // first of the month on show; kept while the app is open
+
+function calendarSheet() {
+  if (!calMonth) { const d = new Date(); calMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
+  openSheet(`<h2>${esc(t('calendar.title'))}</h2><div id="cal"></div>`, (root) => {
+    const box = $('#cal', root);
+    const draw = () => { box.innerHTML = calendarHtml(calMonth); };
+    draw();
+    box.addEventListener('click', (e) => {
+      const nav = e.target.closest('[data-cal]');
+      if (nav) {
+        calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + Number(nav.dataset.cal), 1);
+        draw();
+        return;
+      }
+      const day = e.target.closest('[data-day-session]');
+      if (day) {
+        closeSheet();
+        location.hash = `#/session/${day.dataset.daySession}`;
+      }
+    });
+  });
+}
+
+function calendarHtml(month) {
+  // Per day: volume, completed sets, and the sessions to open.
+  const perDay = new Map();
+  for (const s of state.sessions) {
+    const d = perDay.get(s.date) || { vol: 0, sets: 0, sessions: [] };
+    d.vol += S.sessionVolume(s);
+    d.sets += S.sessionSetCount(s);
+    d.sessions.push(s);
+    perDay.set(s.date, d);
+  }
+  const max = Math.max(1, ...[...perDay.values()].map((d) => d.vol));
+  // Four steps against the busiest day. A day with nothing to weigh —
+  // bodyweight or timed work only — still counts as trained: the lowest step.
+  const level = (vol) => (vol > 0 ? Math.max(1, Math.min(4, Math.ceil((vol / max) * 4))) : 1);
+  // Short enough for a phone-width cell: 842 · 12.4k
+  const short = (v) => (v >= 10000 ? `${S.fmtNum(v / 1000, 1)}k` : S.fmtNum(v, 0));
+
+  const y = month.getFullYear(), m = month.getMonth();
+  const days = new Date(y, m + 1, 0).getDate();
+  const lead = (new Date(y, m, 1).getDay() + 6) % 7;     // Monday = 0
+  const today = S.localDate();
+  const loc = S.locale();
+  const dows = Array.from({ length: 7 }, (_, i) =>
+    new Date(2024, 0, 1 + i).toLocaleDateString(loc, { weekday: 'short' }));   // 1 Jan 2024 was a Monday
+
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<span class="cal-day is-out"></span>';
+  let sessions = 0, sets = 0, volume = 0;
+  for (let d = 1; d <= days; d++) {
+    const iso = S.localDate(new Date(y, m, d));
+    const info = perDay.get(iso);
+    const cls = `cal-day${iso === today ? ' is-today' : ''}`;
+    if (info) {
+      sessions += info.sessions.length;
+      sets += info.sets;
+      volume += info.vol;
+      // Oldest session of the day first: that is the one most likely meant.
+      const first = info.sessions.slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))[0];
+      cells += `<button type="button" class="${cls}" data-l="${level(info.vol)}" data-day-session="${esc(first.id)}"
+        aria-label="${esc(`${S.fmtDate(iso, { day: 'numeric', month: 'long' })} · ${summaryLine(first)}`)}">
+        <span class="n">${d}</span>
+        <span class="v">${info.vol > 0 ? esc(short(info.vol)) : ''}</span>
+        <i class="dot"></i></button>`;
+    } else {
+      cells += `<span class="${cls}"><span class="n">${d}</span></span>`;
+    }
+  }
+
+  return `
+    <div class="cal-nav">
+      <button type="button" class="btn btn-sm" data-cal="-1" aria-label="${esc(t('calendar.prev'))}">‹</button>
+      <div class="cal-title">
+        <h3>${esc(month.toLocaleDateString(loc, { month: 'long', year: 'numeric' }))}</h3>
+        <p>${esc(sessions
+          ? t('calendar.monthTotal', { volume: S.fmtVolume(volume, unit()) })
+          : t('calendar.none'))}</p>
+      </div>
+      <button type="button" class="btn btn-sm" data-cal="1" aria-label="${esc(t('calendar.next'))}">›</button>
+    </div>
+    ${sessions ? `<p class="sub" style="text-align:center;margin:0">${esc(
+      `${plural('count.sessions', sessions)} · ${plural('count.sets', sets)}`)}</p>` : ''}
+    <div class="cal-grid">
+      ${dows.map((w) => `<span class="cal-dow">${esc(w)}</span>`).join('')}
+      ${cells}
+    </div>
+    <div class="cal-legend"><i data-l="1"></i>${esc(t('calendar.less'))}<i data-l="4"></i>${esc(t('calendar.more'))}
+      <span class="dot"></span>${esc(t('calendar.trained'))}</div>
+    <p class="meta" style="text-align:left;padding:8px 0 0">${esc(t('calendar.note', { unit: unit() }))}</p>`;
+}
+
 function debriefSheet(session, verdicts) {
   const rows = verdicts.map((v) => {
     const info = VERDICTS[v.verdict];
@@ -3001,14 +3512,53 @@ function hintHtml() {
    SERVICE WORKER
    ========================================================================== */
 
+/* True while "Reload app" is fetching a new worker, so the "Update ready" toast
+   stays quiet — the reload that follows is the update. */
+let reloadingApp = false;
+
+/**
+ * A bare location.reload() is answered by the *old* worker, from its own cache,
+ * so it can never show a newer build. Ask for a new worker first, wait for it
+ * to take over (sw.js skips waiting on install), and only then reload. Offline,
+ * or on any failure, it falls back to the plain reload.
+ */
+async function reloadApp() {
+  if (!('serviceWorker' in navigator) || navigator.onLine === false) { location.reload(); return; }
+  reloadingApp = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      toast(t('sw.checking'));
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      if (w && w.state !== 'activated') {
+        await new Promise((resolve) => {
+          const done = () => { if (w.state === 'activated' || w.state === 'redundant') resolve(); };
+          w.addEventListener('statechange', done);
+          setTimeout(resolve, 8000);   // never strand the button
+          done();
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('update check before reload failed', err);
+  }
+  location.reload();
+}
+
 async function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   try {
     // Relative path + relative scope: the app lives under /<repo>/ on Pages.
-    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    // updateViaCache:'none' makes the update check bypass the HTTP cache for
+    // sw.js *and* the version.js it imports. By default only the main script
+    // does, and version.js is the only file that changes between releases, so
+    // Pages' 10-minute max-age (and iOS) left "Check for update" answering
+    // "up to date" against a stale copy.
+    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
+      if (refreshing || reloadingApp) return;
       refreshing = true;
       // Never reload on our own — the user might be mid-set.
       toast(t('sw.updateReady'), t('action.reload'), () => location.reload(), 0);
@@ -3017,7 +3567,7 @@ async function registerSW() {
       const w = reg.installing;
       if (!w) return;
       w.addEventListener('statechange', () => {
-        if (w.state === 'installed' && navigator.serviceWorker.controller) {
+        if (w.state === 'installed' && navigator.serviceWorker.controller && !reloadingApp) {
           toast(t('sw.updateReady'), t('action.reload'), () => location.reload(), 0);
         }
       });
