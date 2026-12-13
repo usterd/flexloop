@@ -49,9 +49,9 @@ self.APP_CHANGELOG = [
       },
       {
         en: ['Training calendar',
-          'The calendar at the top right shows a month as a heat map: the more sets you finished on a day, the brighter it is. Tap a day to open it.'],
+          'The calendar at the top right shows a month like a wall calendar: each day carries its total volume, shaded brighter the busier it was. Tap a day to open it.'],
         de: ['Trainingskalender',
-          'Der Kalender oben rechts zeigt einen Monat als Heatmap: Je mehr Sätze an einem Tag erledigt, desto heller. Ein Tipp auf den Tag öffnet ihn.'],
+          'Der Kalender oben rechts zeigt einen Monat wie ein Wandkalender: Jeder Tag trägt sein Gesamtvolumen, heller je voller. Ein Tipp auf den Tag öffnet ihn.'],
       },
       {
         en: ['Supersets',

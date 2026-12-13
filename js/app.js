@@ -3403,16 +3403,21 @@ function calendarSheet() {
 }
 
 function calendarHtml(month) {
-  // Completed sets per day, and the first session of each day to open.
+  // Per day: volume, completed sets, and the sessions to open.
   const perDay = new Map();
   for (const s of state.sessions) {
-    const d = perDay.get(s.date) || { sets: 0, sessions: [] };
+    const d = perDay.get(s.date) || { vol: 0, sets: 0, sessions: [] };
+    d.vol += S.sessionVolume(s);
     d.sets += S.sessionSetCount(s);
     d.sessions.push(s);
     perDay.set(s.date, d);
   }
-  const max = Math.max(1, ...[...perDay.values()].map((d) => d.sets));
-  const level = (sets) => Math.max(1, Math.min(4, Math.ceil((sets / max) * 4)));
+  const max = Math.max(1, ...[...perDay.values()].map((d) => d.vol));
+  // Four steps against the busiest day. A day with nothing to weigh —
+  // bodyweight or timed work only — still counts as trained: the lowest step.
+  const level = (vol) => (vol > 0 ? Math.max(1, Math.min(4, Math.ceil((vol / max) * 4))) : 1);
+  // Short enough for a phone-width cell: 842 · 12.4k
+  const short = (v) => (v >= 10000 ? `${S.fmtNum(v / 1000, 1)}k` : S.fmtNum(v, 0));
 
   const y = month.getFullYear(), m = month.getMonth();
   const days = new Date(y, m + 1, 0).getDate();
@@ -3420,11 +3425,11 @@ function calendarHtml(month) {
   const today = S.localDate();
   const loc = S.locale();
   const dows = Array.from({ length: 7 }, (_, i) =>
-    new Date(2024, 0, 1 + i).toLocaleDateString(loc, { weekday: 'narrow' }));   // 1 Jan 2024 was a Monday
+    new Date(2024, 0, 1 + i).toLocaleDateString(loc, { weekday: 'short' }));   // 1 Jan 2024 was a Monday
 
   let cells = '';
   for (let i = 0; i < lead; i++) cells += '<span class="cal-day is-out"></span>';
-  let sessions = 0, sets = 0;
+  let sessions = 0, sets = 0, volume = 0;
   for (let d = 1; d <= days; d++) {
     const iso = S.localDate(new Date(y, m, d));
     const info = perDay.get(iso);
@@ -3432,30 +3437,39 @@ function calendarHtml(month) {
     if (info) {
       sessions += info.sessions.length;
       sets += info.sets;
+      volume += info.vol;
       // Oldest session of the day first: that is the one most likely meant.
       const first = info.sessions.slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))[0];
-      cells += `<button type="button" class="${cls}" data-l="${level(info.sets)}" data-day-session="${esc(first.id)}"
-        aria-label="${esc(`${S.fmtDate(iso, { day: 'numeric', month: 'long' })} · ${summaryLine(first)}`)}">${d}</button>`;
+      cells += `<button type="button" class="${cls}" data-l="${level(info.vol)}" data-day-session="${esc(first.id)}"
+        aria-label="${esc(`${S.fmtDate(iso, { day: 'numeric', month: 'long' })} · ${summaryLine(first)}`)}">
+        <span class="n">${d}</span>
+        <span class="v">${info.vol > 0 ? esc(short(info.vol)) : ''}</span>
+        <i class="dot"></i></button>`;
     } else {
-      cells += `<span class="${cls}">${d}</span>`;
+      cells += `<span class="${cls}"><span class="n">${d}</span></span>`;
     }
   }
 
   return `
     <div class="cal-nav">
       <button type="button" class="btn btn-sm" data-cal="-1" aria-label="${esc(t('calendar.prev'))}">‹</button>
-      <h3>${esc(month.toLocaleDateString(loc, { month: 'long', year: 'numeric' }))}</h3>
+      <div class="cal-title">
+        <h3>${esc(month.toLocaleDateString(loc, { month: 'long', year: 'numeric' }))}</h3>
+        <p>${esc(sessions
+          ? t('calendar.monthTotal', { volume: S.fmtVolume(volume, unit()) })
+          : t('calendar.none'))}</p>
+      </div>
       <button type="button" class="btn btn-sm" data-cal="1" aria-label="${esc(t('calendar.next'))}">›</button>
     </div>
-    <p class="sub" style="text-align:center;margin:0">${esc(sessions
-      ? `${plural('count.sessions', sessions)} · ${plural('count.sets', sets)}`
-      : t('calendar.none'))}</p>
+    ${sessions ? `<p class="sub" style="text-align:center;margin:0">${esc(
+      `${plural('count.sessions', sessions)} · ${plural('count.sets', sets)}`)}</p>` : ''}
     <div class="cal-grid">
       ${dows.map((w) => `<span class="cal-dow">${esc(w)}</span>`).join('')}
       ${cells}
     </div>
-    <div class="cal-legend">${esc(t('calendar.less'))}<i></i><i data-l="1"></i><i data-l="2"></i><i data-l="3"></i><i data-l="4"></i>${esc(t('calendar.more'))}</div>
-    <p class="meta" style="text-align:left;padding:8px 0 0">${esc(t('calendar.note'))}</p>`;
+    <div class="cal-legend"><i data-l="1"></i>${esc(t('calendar.less'))}<i data-l="4"></i>${esc(t('calendar.more'))}
+      <span class="dot"></span>${esc(t('calendar.trained'))}</div>
+    <p class="meta" style="text-align:left;padding:8px 0 0">${esc(t('calendar.note', { unit: unit() }))}</p>`;
 }
 
 function debriefSheet(session, verdicts) {
