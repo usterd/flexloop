@@ -1010,42 +1010,70 @@ function pickExercise(onPick) {
         <span class="r">${lastMap.get(e.id)
           ? esc(S.relativeDays(lastMap.get(e.id))) : esc(t('word.new'))}</span>
       </button>`).join('');
-    const canCreate = needle && !hits.some((e) => e.name.toLowerCase() === needle);
-    return (canCreate ? `<button class="row" data-create="1">
-        <span class="grow"><span class="t">${esc(t('picker.create', { name: q.trim() }))}</span>
-        <span class="s">${esc(t('picker.createSub'))}</span></span>
-        <span class="r">+</span></button>` : '') + rows ||
+    return rows ||
       `<div class="empty" style="padding:26px 10px"><p style="margin:0">${esc(t('picker.empty'))}</p></div>`;
   };
 
   openSheet(`
     <h2>${esc(t('picker.title'))}</h2>
-    <div class="field"><input class="input" id="exq" type="search" placeholder="${esc(t('picker.search'))}"
-      autocapitalize="words" autocomplete="off" enterkeyhint="done"></div>
+    <div class="field" style="display:flex;gap:8px">
+      <input class="input" id="exq" type="search" placeholder="${esc(t('picker.search'))}"
+        autocapitalize="words" autocomplete="off" enterkeyhint="done" style="flex:1;min-width:0">
+      <button class="btn btn-primary" id="exnew" type="button" aria-label="${esc(t('picker.new'))}"
+        style="flex:none;width:48px;padding:0;font-size:22px">+</button></div>
     <div class="rows" id="exlist">${rowsFor('')}</div>`, (root) => {
     const q = $('#exq', root);
     const listEl = $('#exlist', root);
     q.addEventListener('input', () => { listEl.innerHTML = rowsFor(q.value); });
     listEl.addEventListener('click', async (e) => {
       const pick = e.target.closest('[data-pick]');
-      const create = e.target.closest('[data-create]');
-      if (pick) {
-        closeSheet();
-        await handlePicked(pick.dataset.pick, onPick);
-      } else if (create) {
-        const ex = {
-          id: uid('ex'),
-          name: q.value.trim(),
-          muscleGroup: t('exercise.uncategorised'),
-          unit: unit(),
-          isBodyweight: false,
-        };
-        await db.saveExercise(ex);
-        state.exercises.push(ex);
-        state.byId.set(ex.id, ex);
-        closeSheet();
-        await handlePicked(ex.id, onPick);
-      }
+      if (!pick) return;
+      closeSheet();
+      await handlePicked(pick.dataset.pick, onPick);
+    });
+    $('#exnew', root).addEventListener('click', () => {
+      const name = q.value.trim();
+      closeSheet();
+      createExerciseSheet(name, (ex) => handlePicked(ex.id, onPick));
+    });
+  });
+}
+
+/** Name, muscle group and loading — then saved, and handed to `onCreated`. */
+function createExerciseSheet(name, onCreated) {
+  openSheet(`
+    <h2>${esc(t('exercises.newTitle'))}</h2>
+    <div class="field"><label for="n-name">${esc(t('exercises.name'))}</label>
+      <input class="input" id="n-name" value="${esc(name)}" autocapitalize="words" autocomplete="off"></div>
+    <div class="field"><label for="n-group">${esc(t('exercises.group'))}</label>
+      <input class="input" id="n-group" placeholder="${esc(t('exercises.groupPlaceholder'))}" autocapitalize="words" autocomplete="off"></div>
+    <div class="field"><label for="n-bw">${esc(t('exercises.loading'))}</label>
+      <select class="input" id="n-bw">
+        <option value="no" selected>${esc(t('exercises.weighted'))}</option>
+        <option value="yes">${esc(t('exercises.bodyweightOption'))}</option>
+      </select></div>
+    <div class="btn-row" style="margin-top:16px">
+      <button class="btn" data-close>${esc(t('action.cancel'))}</button>
+      <button class="btn btn-primary" data-x="create">${esc(t('exercises.create'))}</button>
+    </div>`, (root) => {
+    const nameEl = $('#n-name', root);
+    if (!name) nameEl.focus();
+    root.addEventListener('click', async (e) => {
+      if (!e.target.closest('[data-x="create"]')) return;
+      const nm = nameEl.value.trim();
+      if (!nm) { nameEl.focus(); return; }
+      const ex = {
+        id: uid('ex'),
+        name: nm,
+        muscleGroup: $('#n-group', root).value.trim() || t('exercise.uncategorised'),
+        unit: unit(),
+        isBodyweight: $('#n-bw', root).value === 'yes',
+      };
+      await db.saveExercise(ex);
+      state.exercises.push(ex);
+      state.byId.set(ex.id, ex);
+      closeSheet();
+      await onCreated(ex);
     });
   });
 }
@@ -1784,6 +1812,7 @@ function viewExercises() {
     <h2 class="h-big">${esc(t('exercises.count', { n: state.exercises.length }))}</h2>
     <p class="sub">${esc(t('exercises.sub'))}</p>
     <div style="height:14px"></div>
+    <button class="btn btn-block" data-act="new-exercise" style="margin-bottom:14px">${esc(t('exercises.new'))}</button>
     <div class="rows">${state.exercises.map((e) => `
       <button class="row" data-act="edit-exercise" data-id="${esc(e.id)}">
         <span class="grow"><span class="t">${esc(e.name)}</span>
@@ -2277,9 +2306,28 @@ document.addEventListener('click', async (e) => {
       await startSession();
       break;
 
-    case 'pick-exercise':
-      pickExercise();
+    case 'new-exercise':
+      createExerciseSheet('', async () => {
+        await reload();
+        render();
+        toast(t('exercises.created'));
+      });
       break;
+
+    case 'pick-exercise': {
+      // On a past session (#/session/<id>) there is no active session, so the
+      // default handler had nothing to add to and silently did nothing.
+      const target = c.session;
+      if (target && location.hash.startsWith('#/session/')) {
+        pickExercise(async (exerciseId) => {
+          await addExerciseToSession(target, exerciseId);
+          render();
+        });
+      } else {
+        pickExercise();
+      }
+      break;
+    }
 
     case 'add-set':
     case 'add-warmup': {
