@@ -22,10 +22,33 @@
    phone.
    ========================================================================= */
 
-self.APP_VERSION = 'flexloop-v28';
+self.APP_VERSION = 'flexloop-v29';
 
 /* Newest first. `v` is the cache name that shipped the entries under it. */
 self.APP_CHANGELOG = [
+  {
+    v: 'flexloop-v29',
+    items: [
+      {
+        en: ['Muscle group is a dropdown',
+          'New and edited exercises pick from the groups you already use — legs, core, upper body — or add a new one. Fewer near-duplicates in the stats.'],
+        de: ['Muskelgruppe als Dropdown',
+          'Neue und bearbeitete Übungen wählen aus den Gruppen, die du schon nutzt — Beine, Bauch, Oberkörper — oder legen eine neue an. Weniger Beinahe-Dubletten in den Statistiken.'],
+      },
+      {
+        en: ['The form stays above the keyboard',
+          'The sheet now follows the visible screen, so the field you are typing in is no longer hidden behind the keyboard.'],
+        de: ['Das Formular bleibt über der Tastatur',
+          'Das Blatt folgt jetzt dem sichtbaren Bildschirm, sodass das Feld, in das du tippst, nicht mehr hinter der Tastatur verschwindet.'],
+      },
+      {
+        en: ['Fields no longer lock up mid-workout',
+          'Switching from the picker to the new-exercise form now releases the old input first, which left the fields unselectable until the app was closed.'],
+        de: ['Felder hängen nicht mehr mitten im Training',
+          'Der Wechsel von der Auswahl zum Formular gibt jetzt zuerst das alte Eingabefeld frei — es hatte die Felder bis zum Schließen der App unauswählbar gemacht.'],
+      },
+    ],
+  },
   {
     v: 'flexloop-v28',
     items: [
