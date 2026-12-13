@@ -22,10 +22,27 @@
    phone.
    ========================================================================= */
 
-self.APP_VERSION = 'flexloop-v29';
+self.APP_VERSION = 'flexloop-v30';
 
 /* Newest first. `v` is the cache name that shipped the entries under it. */
 self.APP_CHANGELOG = [
+  {
+    v: 'flexloop-v30',
+    items: [
+      {
+        en: ['Reload app really updates',
+          'It now asks for a new version first, waits for it to take over, then reloads. Before, it reloaded the old cached copy and stayed on the same version.'],
+        de: ['App neu laden aktualisiert wirklich',
+          'Es fragt jetzt zuerst nach einer neuen Version, wartet auf deren Übernahme und lädt dann neu. Zuvor lud es die alte, zwischengespeicherte Kopie und blieb auf derselben Version.'],
+      },
+      {
+        en: ['Check for update sees new versions',
+          'The update check no longer reads a cached copy of the version file, so it stops saying “up to date” while a newer build is already online.'],
+        de: ['Update-Prüfung erkennt neue Versionen',
+          'Die Update-Prüfung liest keine zwischengespeicherte Kopie der Versionsdatei mehr und meldet nicht länger „aktuell“, obwohl schon ein neuerer Build online ist.'],
+      },
+    ],
+  },
   {
     v: 'flexloop-v29',
     items: [

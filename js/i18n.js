@@ -640,6 +640,7 @@ const STRINGS = {
   'sw.upToDate': ['Already on the latest version ({version})',
     'Schon auf der neuesten Version ({version})'],
   'sw.updateReady': ['Update ready', 'Update bereit'],
+  'sw.checking': ['Checking for a new version…', 'Suche nach einer neuen Version …'],
   'cache.unsupported': ['Cache storage not supported', 'Cache-Speicher nicht unterstützt'],
   'cache.offline': ['Go online first — the app refetches itself',
     'Geh erst online — die App lädt sich selbst neu'],
