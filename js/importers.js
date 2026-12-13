@@ -118,9 +118,11 @@ export function parseStrongifyCsv(text) {
         muscleGroup: (f[cRoutine] || '').trim() || t('io.importedGroup'),
         unit: 'kg',
         isBodyweight: true, // provisional; cleared below if any load appears
+        isTimed: true,      // likewise; cleared by the first set with reps
       });
     }
     if (weight > 0) exercises.get(id).isBodyweight = false;
+    if (reps > 0 || !duration) exercises.get(id).isTimed = false;
 
     const date = localDate(when);
     if (!days.has(date)) {
